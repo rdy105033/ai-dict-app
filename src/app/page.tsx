@@ -193,7 +193,6 @@ const RANDOM_CONFUSABLE_ANGLES = [
   '台灣高中生在學測翻譯與克漏字最常誤用的雙胞胎字彙',
 ];
 
-/** 無偏差 Fisher-Yates 隨機洗牌 */
 function fisherYatesShuffle<T>(items: readonly T[]): T[] {
   const arr = [...items];
   for (let i = arr.length - 1; i > 0; i--) {
@@ -318,7 +317,16 @@ export default function DictionaryApp() {
   const [history, setHistory] = useState<string[]>([]);
   const [deck, setDeck] = useState<Record<string, FlashcardItem>>({});
 
-  // 7000 單字分級推薦狀態（含隨機種子與最新 AI 生成批次置頂）
+  // 請求快取與並發去重 Refs（防止重複發送相同單字查詢）
+  const cacheRef = useRef<Record<string, WordEntry>>({});
+  const inflightLookupRef = useRef>>(new Map());
+  const prefetchedSetRef = useRef<Set<string>>(new Set());
+
+  useEffect(() => {
+    cacheRef.current = cache;
+  }, [cache]);
+
+  // 7000 單字分級推薦狀態
   const [selectedLevelGroup, setSelectedLevelGroup] = useState<CeecLevelGroup>('4');
   const [extra7000Words, setExtra7000Words] = useState<GsatWordItem[]>([]);
   const [latest7000Words, setLatest7000Words] = useState<string[]>([]);
@@ -326,7 +334,7 @@ export default function DictionaryApp() {
   const [loadingMore7000, setLoadingMore7000] = useState(false);
   const [hideCollected7000, setHideCollected7000] = useState(false);
 
-  // 易混淆字與動詞片語特訓狀態（含隨機種子與防撞題紀錄）
+  // 易混淆字與動詞片語特訓狀態
   const [confusableSubTab, setConfusableSubTab] = useState<'cards' | 'quiz'>('cards');
   const [confusableFilter, setConfusableFilter] = useState<'all' | ConfusableCategory>('all');
   const [extraConfusables, setExtraConfusables] = useState<ConfusableGroup[]>([]);
@@ -413,7 +421,6 @@ export default function DictionaryApp() {
     }, 2600);
   }, []);
 
-  // 客戶端掛載時初始化隨機種子（避免 SSR hydration 不一致）
   useEffect(() => {
     setVocab7000ShuffleSeed(Math.random() + 0.001);
     setConfusableShuffleSeed(Math.random() + 0.001);
@@ -458,7 +465,11 @@ export default function DictionaryApp() {
       const savedExtra7000 = localStorage.getItem(EXTRA_7000_KEY);
       const savedExtraConfusables = localStorage.getItem(EXTRA_CONFUSABLES_KEY);
 
-      if (savedCache) setCache(JSON.parse(savedCache));
+      if (savedCache) {
+        const parsedCache = JSON.parse(savedCache);
+        setCache(parsedCache);
+        cacheRef.current = parsedCache;
+      }
       if (savedHistory) setHistory(JSON.parse(savedHistory));
       if (savedExtra7000) setExtra7000Words(JSON.parse(savedExtra7000));
       if (savedExtraConfusables) setExtraConfusables(JSON.parse(savedExtraConfusables));
@@ -495,6 +506,96 @@ export default function DictionaryApp() {
   useEffect(() => {
     return () => stopCommutePlayer();
   }, [stopCommutePlayer]);
+
+  // ==================== 統一查詢核心（快取 + 並發請求去重） ====================
+  const fetchWordEntry = useCallback(async (rawWord: string): Promise<WordEntry> => {
+    const cleaned = rawWord.replace(/\+\s*[A-Za-z/-]+/g, '').trim();
+    const normalized = cleaned.toLowerCase();
+
+    if (cacheRef.current[normalized]) {
+      return cacheRef.current[normalized];
+    }
+
+    const existingPromise = inflightLookupRef.current.get(normalized);
+    if (existingPromise) {
+      return existingPromise;
+    }
+
+    const promise = (async () => {
+      try {
+        const res = await fetch('/api/lookup', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ word: normalized }),
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || '查詢發生錯誤');
+
+        const entry = data as WordEntry;
+        const canonicalKey = entry.word.toLowerCase();
+
+        setCache((prev) => {
+          const next = {
+            ...prev,
+            [normalized]: entry,
+            [canonicalKey]: entry,
+          };
+          cacheRef.current = next;
+          localStorage.setItem(CACHE_KEY, JSON.stringify(next));
+          return next;
+        });
+
+        setDeck((prev) => {
+          if (!prev[canonicalKey]) return prev;
+          const next = {
+            ...prev,
+            [canonicalKey]: { ...prev[canonicalKey], entry },
+          };
+          localStorage.setItem(DECK_KEY, JSON.stringify(next));
+          return next;
+        });
+
+        return entry;
+      } finally {
+        inflightLookupRef.current.delete(normalized);
+      }
+    })();
+
+    inflightLookupRef.current.set(normalized, promise);
+    return promise;
+  }, []);
+
+  // 背景靜默預載（滑過或停頓輸入時提前抓好資料，點擊詳解時即可 0 秒顯示）
+  const prefetchWord = useCallback(
+    (rawWord: string) => {
+      const cleaned = rawWord.replace(/\+\s*[A-Za-z/-]+/g, '').trim();
+      const normalized = cleaned.toLowerCase();
+      if (!normalized || normalized.length < 3 || normalized.length > 32) return;
+      if (cacheRef.current[normalized]) return;
+      if (inflightLookupRef.current.has(normalized)) return;
+      if (prefetchedSetRef.current.has(normalized)) return;
+
+      prefetchedSetRef.current.add(normalized);
+      void fetchWordEntry(normalized).catch(() => {
+        prefetchedSetRef.current.delete(normalized);
+      });
+    },
+    [fetchWordEntry]
+  );
+
+  // 輸入框停頓 450ms 自動背景預載單字
+  useEffect(() => {
+    if (tab !== 'dict') return;
+    const trimmed = query.trim();
+    if (!/^[a-zA-Z][a-zA-Z\s-]{2,26}$/.test(trimmed)) return;
+    if (cacheRef.current[trimmed.toLowerCase()]) return;
+
+    const timer = setTimeout(() => {
+      prefetchWord(trimmed);
+    }, 450);
+
+    return () => clearTimeout(timer);
+  }, [query, tab, prefetchWord]);
 
   // ==================== JSON 匯出／還原備份功能 ====================
   const handleExportBackup = () => {
@@ -602,6 +703,7 @@ export default function DictionaryApp() {
 
       if (payload.cache && typeof payload.cache === 'object') {
         setCache(payload.cache);
+        cacheRef.current = payload.cache;
         localStorage.setItem(CACHE_KEY, JSON.stringify(payload.cache));
       }
       if (Array.isArray(payload.history)) {
@@ -654,6 +756,7 @@ export default function DictionaryApp() {
     if (payload.cache && typeof payload.cache === 'object') {
       const mergedCache = { ...payload.cache, ...cache };
       setCache(mergedCache);
+      cacheRef.current = mergedCache;
       localStorage.setItem(CACHE_KEY, JSON.stringify(mergedCache));
     }
 
@@ -754,41 +857,17 @@ export default function DictionaryApp() {
     setError('');
     window.scrollTo({ top: 0, behavior: 'smooth' });
 
-    if (cache[normalized]) {
-      setCurrentEntry(cache[normalized]);
-      updateHistory(cache[normalized].word.toLowerCase());
+    if (cacheRef.current[normalized]) {
+      setCurrentEntry(cacheRef.current[normalized]);
+      updateHistory(cacheRef.current[normalized].word.toLowerCase());
       return;
     }
 
     setLoading(true);
     try {
-      const res = await fetch('/api/lookup', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ word: normalized }),
-      });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || '查詢發生錯誤');
-
+      const data = await fetchWordEntry(normalized);
       setCurrentEntry(data);
-      const canonicalKey = data.word.toLowerCase();
-      const updatedCache = {
-        ...cache,
-        [normalized]: data,
-        [canonicalKey]: data,
-      };
-      setCache(updatedCache);
-      localStorage.setItem(CACHE_KEY, JSON.stringify(updatedCache));
-      updateHistory(canonicalKey);
-
-      if (deck[canonicalKey]) {
-        const updatedDeck = {
-          ...deck,
-          [canonicalKey]: { ...deck[canonicalKey], entry: data },
-        };
-        setDeck(updatedDeck);
-        localStorage.setItem(DECK_KEY, JSON.stringify(updatedDeck));
-      }
+      updateHistory(data.word.toLowerCase());
     } catch (err) {
       setError(err instanceof Error ? err.message : '查詢失敗');
     } finally {
@@ -801,60 +880,45 @@ export default function DictionaryApp() {
     executeLookup(query);
   };
 
-  // ==================== 背景自動補齊學測五段式解析 ====================
+  // ==================== 3 通道並發背景補齊學測解析（速度提升 3 倍） ====================
   const enrichWordsInBackground = useCallback(
     async (wordList: string[]) => {
-      const targets = wordList.filter((w) => !cache[w.toLowerCase()]);
+      const targets = Array.from(
+        new Set(wordList.map((w) => w.trim()).filter((w) => w && !cacheRef.current[w.toLowerCase()]))
+      );
       if (targets.length === 0) return;
 
       setEnrichingProgress({ done: 0, total: targets.length });
       let completed = 0;
+      let cursor = 0;
+      const CONCURRENCY = 3;
 
-      for (const word of targets) {
-        try {
-          const res = await fetch('/api/lookup', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ word }),
-          });
-          if (res.ok) {
-            const fullEntry: WordEntry = await res.json();
-            const key = word.toLowerCase();
-            const canonicalKey = fullEntry.word.toLowerCase();
-
-            setCache((prev) => {
-              const next = { ...prev, [key]: fullEntry, [canonicalKey]: fullEntry };
-              localStorage.setItem(CACHE_KEY, JSON.stringify(next));
-              return next;
-            });
-
-            setDeck((prev) => {
-              if (!prev[key]) return prev;
-              const next = {
-                ...prev,
-                [key]: { ...prev[key], entry: fullEntry },
-              };
-              localStorage.setItem(DECK_KEY, JSON.stringify(next));
-              return next;
-            });
+      const worker = async () => {
+        while (cursor < targets.length) {
+          const index = cursor++;
+          const word = targets[index];
+          try {
+            await fetchWordEntry(word);
+          } catch {
+            // 單字背景補齊失敗不影響已建立的卡片
+          } finally {
+            completed += 1;
+            setEnrichingProgress({ done: completed, total: targets.length });
           }
-        } catch {
-          // 單字背景補齊失敗不影響已建立的卡片
-        } finally {
-          completed += 1;
-          setEnrichingProgress({ done: completed, total: targets.length });
         }
-      }
+      };
 
-      setTimeout(() => setEnrichingProgress(null), 2000);
+      const workers = Array.from({ length: Math.min(CONCURRENCY, targets.length) }, () => worker());
+      await Promise.all(workers);
+
+      setTimeout(() => setEnrichingProgress(null), 1800);
     },
-    [cache]
+    [fetchWordEntry]
   );
 
   // ==================== 7000 單字分級推薦（隨機洗牌＋新推薦置頂） ====================
   const all7000Words = useMemo(() => {
     const map = new Map<string, GsatWordItem>();
-    // 將 AI 新擴充單字放前面去重
     [...extra7000Words, ...INITIAL_GSAT_7000_WORDS].forEach((item) => {
       const key = item.word.toLowerCase();
       if (!map.has(key)) {
@@ -870,7 +934,6 @@ export default function DictionaryApp() {
     [selectedLevelGroup]
   );
 
-  // 依隨機種子洗牌目前級別單字，並把剛剛按「AI 再推薦」產出的最新一批置頂
   const shuffledLevelWords = useMemo(() => {
     const groupWords = all7000Words.filter((w) => w.levelGroup === selectedLevelGroup);
     if (vocab7000ShuffleSeed === 0) return groupWords;
@@ -903,7 +966,7 @@ export default function DictionaryApp() {
       return;
     }
 
-    const entryToSave: WordEntry = cache[key] || {
+    const entryToSave: WordEntry = cacheRef.current[key] || {
       word: item.word,
       lemma: item.word,
       corrected_from: null,
@@ -918,12 +981,11 @@ export default function DictionaryApp() {
     localStorage.setItem(DECK_KEY, JSON.stringify(updatedDeck));
     triggerToast(`已收錄 Level ${item.exactLevel}「${item.word}」`);
 
-    if (!cache[key]) {
+    if (!cacheRef.current[key]) {
       void enrichWordsInBackground([item.word]);
     }
   };
 
-  // 從洗牌後的清單隨機抽取最多 10 個未收錄單字
   const handleBatchAddLevelWords = () => {
     const uncollected = shuffledLevelWords.filter((w) => !deck[w.word.toLowerCase()]);
     if (uncollected.length === 0) {
@@ -938,7 +1000,7 @@ export default function DictionaryApp() {
     batch.forEach((item) => {
       const key = item.word.toLowerCase();
       updatedDeck[key] = {
-        entry: cache[key] || {
+        entry: cacheRef.current[key] || {
           word: item.word,
           lemma: item.word,
           corrected_from: null,
@@ -946,7 +1008,7 @@ export default function DictionaryApp() {
         },
         fsrsCard: createEmptyCard(new Date()),
       };
-      if (!cache[key]) wordsToEnrich.push(item.word);
+      if (!cacheRef.current[key]) wordsToEnrich.push(item.word);
     });
 
     setDeck(updatedDeck);
@@ -1014,7 +1076,7 @@ export default function DictionaryApp() {
     }
   };
 
-  // ==================== 易混淆字與動詞片語辨析（卡片洗牌＋測驗防撞題＋選項打亂） ====================
+  // ==================== 易混淆字與動詞片語辨析 ====================
   const allConfusableGroups = useMemo(() => {
     if (confusableShuffleSeed === 0) {
       return [...extraConfusables, ...INITIAL_CONFUSABLE_GROUPS];
@@ -1040,7 +1102,6 @@ export default function DictionaryApp() {
         group.quizzes.forEach((q) => {
           pool.push({
             ...q,
-            // 每題的四個選項也做無偏差洗牌
             options: fisherYatesShuffle(q.options),
             groupTitle: group.title,
             category: group.category,
@@ -1048,14 +1109,12 @@ export default function DictionaryApp() {
         });
       });
 
-      // 優先挑選本輪還沒練過的新題目，避免重複撞題
       const unseenPool = pool.filter((q) => !seenDrillSentencesRef.current.has(q.sentence));
       let selected: ConfusableDrillItem[] = [];
 
       if (unseenPool.length >= 5) {
         selected = fisherYatesShuffle(unseenPool).slice(0, 5);
       } else {
-        // 題庫快抽完時，先把沒看過的都選入，並重置已看紀錄再補足 5 題
         const seenPool = pool.filter((q) => seenDrillSentencesRef.current.has(q.sentence));
         seenDrillSentencesRef.current.clear();
         selected = [
@@ -1098,7 +1157,7 @@ export default function DictionaryApp() {
       if (updatedDeck[key]) return;
 
       updatedDeck[key] = {
-        entry: cache[key] || {
+        entry: cacheRef.current[key] || {
           word: cleanWord,
           lemma: cleanWord,
           corrected_from: null,
@@ -1110,7 +1169,7 @@ export default function DictionaryApp() {
         fsrsCard: createEmptyCard(new Date()),
       };
       addedCount++;
-      if (!cache[key]) wordsToEnrich.push(cleanWord);
+      if (!cacheRef.current[key]) wordsToEnrich.push(cleanWord);
     });
 
     if (addedCount === 0) {
@@ -1260,7 +1319,7 @@ export default function DictionaryApp() {
       const key = cleanWord.toLowerCase();
       if (updatedDeck[key]) return;
 
-      const cachedFull = cache[key];
+      const cachedFull = cacheRef.current[key];
       const entryToSave: WordEntry = cachedFull || {
         word: cleanWord,
         lemma: cleanWord,
@@ -1349,7 +1408,7 @@ export default function DictionaryApp() {
     try {
       const payloadWords = selectedStoryWords.map((w) => {
         const key = w.toLowerCase();
-        const entry = deck[key]?.entry || cache[key];
+        const entry = deck[key]?.entry || cacheRef.current[key];
         return {
           word: entry?.word || w,
           meaning_zh: entry?.definitions?.[0]?.meaning_zh || '',
@@ -1705,6 +1764,7 @@ export default function DictionaryApp() {
           <button
             key={idx}
             type="button"
+            onMouseEnter={() => prefetchWord(baseWord)}
             onClick={() => executeLookup(baseWord)}
             title={`點擊查看「${baseWord}」詳解`}
             className="mx-0.5 px-2 py-0.5 rounded-lg bg-sky-100/90 text-sky-800 font-semibold border-b-2 border-sky-400 hover:bg-sky-200 transition cursor-pointer"
@@ -1908,7 +1968,7 @@ export default function DictionaryApp() {
         <div className="bg-sky-600 text-white text-xs py-1.5 px-4 text-center flex items-center justify-center gap-2">
           <Loader2 className="w-3.5 h-3.5 animate-spin" />
           <span>
-            正在背景為匯入單字補齊完整學測五段式解析（{enrichingProgress.done}/
+            正在背景高速並發補齊學測五段式解析（{enrichingProgress.done}/
             {enrichingProgress.total}）...
           </span>
         </div>
@@ -1980,6 +2040,7 @@ export default function DictionaryApp() {
                 {history.map((wordItem) => (
                   <button
                     key={wordItem}
+                    onMouseEnter={() => prefetchWord(wordItem)}
                     onClick={() => executeLookup(wordItem)}
                     className={`px-3 py-1 rounded-full text-xs border transition shrink-0 ${
                       currentEntry?.word.toLowerCase() === wordItem
@@ -2096,6 +2157,7 @@ export default function DictionaryApp() {
                       return (
                         <div
                           key={`${key}-${idx}`}
+                          onMouseEnter={() => prefetchWord(item.word)}
                           onClick={() => {
                             if (alreadyInDeck) return;
                             setOcrSelectedKeys((prev) => ({
@@ -2222,21 +2284,36 @@ export default function DictionaryApp() {
               </div>
             )}
 
+            {/* 載入中立即顯示目標單字與可點擊發音鈕 */}
             {loading && (
-              <div className="bg-white rounded-3xl shadow-[0_8px_30px_rgba(14,116,144,0.05)] border border-sky-100 p-6 sm:p-8 space-y-6 animate-pulse">
+              <div className="bg-white rounded-3xl shadow-[0_8px_30px_rgba(14,116,144,0.05)] border border-sky-100 p-6 sm:p-8 space-y-6">
                 <div className="flex justify-between items-center border-b border-sky-50 pb-5">
-                  <div className="space-y-2.5">
-                    <div className="h-9 w-48 bg-sky-100 rounded-xl" />
-                    <div className="h-4 w-32 bg-slate-100 rounded-lg" />
+                  <div className="space-y-2">
+                    <div className="flex items-center gap-3">
+                      <h2 className="text-3xl font-extrabold text-slate-900 tracking-tight">
+                        {query}
+                      </h2>
+                      <button
+                        type="button"
+                        onClick={() => speak(query)}
+                        className="p-2 rounded-full bg-sky-100 text-sky-700 hover:bg-sky-200 transition"
+                        title="先聽發音"
+                      >
+                        <Volume2 className="w-5 h-5" />
+                      </button>
+                    </div>
+                    <p className="text-xs text-sky-600 flex items-center gap-1.5">
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      正在彙整學測釋義、搭配詞與文法考點...
+                    </p>
                   </div>
-                  <div className="h-10 w-28 bg-sky-100 rounded-2xl" />
                 </div>
-                <div className="space-y-3">
+                <div className="space-y-3 animate-pulse">
                   <div className="h-4 w-24 bg-sky-100 rounded" />
                   <div className="h-5 w-3/4 bg-slate-200 rounded" />
                   <div className="h-5 w-2/3 bg-slate-100 rounded" />
                 </div>
-                <div className="grid grid-cols-2 gap-3">
+                <div className="grid grid-cols-2 gap-3 animate-pulse">
                   <div className="h-16 bg-sky-50/70 rounded-2xl" />
                   <div className="h-16 bg-sky-50/70 rounded-2xl" />
                 </div>
@@ -2401,6 +2478,7 @@ export default function DictionaryApp() {
                                 className="p-3.5 rounded-2xl bg-teal-50/45 border border-teal-200/60 text-sm flex flex-col sm:flex-row sm:items-baseline gap-1 sm:gap-2.5"
                               >
                                 <button
+                                  onMouseEnter={() => prefetchWord(syn.word)}
                                   onClick={() => executeLookup(syn.word)}
                                   className="font-bold text-teal-800 hover:text-teal-600 inline-flex items-center gap-0.5 shrink-0"
                                 >
@@ -2422,6 +2500,7 @@ export default function DictionaryApp() {
                           {currentEntry.antonyms.map((ant, i) => (
                             <button
                               key={i}
+                              onMouseEnter={() => prefetchWord(ant.word)}
                               onClick={() => executeLookup(ant.word)}
                               className="px-3 py-1 rounded-xl bg-rose-50/60 hover:bg-rose-100/80 border border-rose-200/70 text-xs text-rose-800 transition inline-flex items-center gap-1"
                             >
@@ -2511,6 +2590,7 @@ export default function DictionaryApp() {
                   {['addicted', 'adapt', 'inevitable', 'take for granted'].map((sample) => (
                     <button
                       key={sample}
+                      onMouseEnter={() => prefetchWord(sample)}
                       onClick={() => executeLookup(sample)}
                       className="px-3.5 py-1.5 rounded-full bg-sky-50 hover:bg-sky-100 text-sky-700 text-xs font-medium transition"
                     >
@@ -2685,6 +2765,8 @@ export default function DictionaryApp() {
                   return (
                     <div
                       key={item.word}
+                      onMouseEnter={() => prefetchWord(item.word)}
+                      onTouchStart={() => prefetchWord(item.word)}
                       className={`p-4 rounded-2xl border transition flex items-center justify-between gap-3 ${
                         isCollected
                           ? 'bg-teal-50/35 border-teal-200/80'
@@ -2944,6 +3026,7 @@ export default function DictionaryApp() {
                           return (
                             <div
                               key={item.word}
+                              onMouseEnter={() => prefetchWord(item.word)}
                               className="p-4 rounded-2xl bg-[#F7FAFC] border border-sky-100 space-y-2"
                             >
                               <div className="flex flex-wrap items-center justify-between gap-2">
@@ -3853,6 +3936,7 @@ export default function DictionaryApp() {
                                 {clozeSubmitted && (
                                   <button
                                     type="button"
+                                    onMouseEnter={() => prefetchWord(item.base_word || item.answer)}
                                     onClick={(e) => {
                                       e.stopPropagation();
                                       executeLookup(item.base_word || item.answer);
@@ -4017,7 +4101,6 @@ export default function DictionaryApp() {
         {/* ==================== 分頁六：單字本管理 ＋ JSON 備份還原 ＋ 通勤語音連播 ==================== */}
         {tab === 'deck' && (
           <div className="space-y-4">
-            {/* 跨裝置 JSON 匯出／還原備份卡片 */}
             <div className="bg-white rounded-2xl border border-sky-100 shadow-[0_4px_20px_rgba(14,116,144,0.03)] p-4 flex flex-wrap items-center justify-between gap-3">
               <div className="flex items-center gap-2.5 min-w-0">
                 <div className="w-9 h-9 rounded-xl bg-sky-50 text-sky-600 flex items-center justify-center shrink-0">
