@@ -47,6 +47,8 @@ import {
   SkipBack,
   SkipForward,
   Download,
+  Upload,
+  FileJson,
   Share,
   Camera,
   Loader2,
@@ -133,6 +135,18 @@ interface ConfusableDrillItem extends ConfusableQuizQuestion {
   category: ConfusableCategory;
 }
 
+interface BackupPayload {
+  app?: string;
+  version?: number;
+  exportedAt?: string;
+  deck: Record<string, FlashcardItem>;
+  cache?: Record<string, WordEntry>;
+  history?: string[];
+  stories?: GeneratedStory[];
+  extra7000Words?: GsatWordItem[];
+  extraConfusables?: ConfusableGroup[];
+}
+
 interface BeforeInstallPromptEvent extends Event {
   prompt: () => Promise<void>;
   userChoice: Promise<{ outcome: 'accepted' | 'dismissed' }>;
@@ -155,10 +169,12 @@ const STORY_TOPICS = [
 ];
 
 function hydrateFsrsCard(raw: Card): Card {
+  const base = createEmptyCard(new Date());
   return {
+    ...base,
     ...raw,
-    due: new Date(raw.due),
-    last_review: raw.last_review ? new Date(raw.last_review) : undefined,
+    due: raw?.due ? new Date(raw.due) : new Date(),
+    last_review: raw?.last_review ? new Date(raw.last_review) : undefined,
   };
 }
 
@@ -285,6 +301,15 @@ export default function DictionaryApp() {
   );
   const ocrFileInputRef = useRef<HTMLInputElement>(null);
 
+  // JSON 匯出／匯入備份狀態
+  const backupFileInputRef = useRef<HTMLInputElement>(null);
+  const [pendingBackup, setPendingBackup] = useState<{
+    fileName: string;
+    payload: BackupPayload;
+    totalWords: number;
+    newWordsCount: number;
+  } | null>(null);
+
   // PWA 安裝提示狀態
   const [deferredPrompt, setDeferredPrompt] = useState<BeforeInstallPromptEvent | null>(null);
   const [isStandalone, setIsStandalone] = useState(false);
@@ -338,7 +363,7 @@ export default function DictionaryApp() {
     setToast(msg);
     setTimeout(() => {
       setToast((prev) => (prev === msg ? null : prev));
-    }, 2400);
+    }, 2600);
   }, []);
 
   useEffect(() => {
@@ -417,6 +442,210 @@ export default function DictionaryApp() {
   useEffect(() => {
     return () => stopCommutePlayer();
   }, [stopCommutePlayer]);
+
+  // ==================== JSON 匯出／還原備份功能 ====================
+  const handleExportBackup = () => {
+    const deckCount = Object.keys(deck).length;
+    if (deckCount === 0 && Object.keys(cache).length === 0) {
+      triggerToast('目前單字本還沒有資料可匯出');
+      return;
+    }
+
+    const backupData: BackupPayload = {
+      app: 'gsat-ai-dict',
+      version: 1,
+      exportedAt: new Date().toISOString(),
+      deck,
+      cache,
+      history,
+      stories: savedStories,
+      extra7000Words,
+      extraConfusables,
+    };
+
+    const jsonStr = JSON.stringify(backupData, null, 2);
+    const blob = new Blob([jsonStr], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+
+    const today = new Date().toISOString().slice(0, 10);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `學測AI辭典備份_${today}.json`;
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    URL.revokeObjectURL(url);
+
+    triggerToast(`已匯出備份檔（共 ${deckCount} 個單字與記憶進度）`);
+  };
+
+  const handleImportFileSelect = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+
+    const reader = new FileReader();
+    reader.onload = () => {
+      try {
+        const parsed = JSON.parse(String(reader.result || '{}'));
+        let incomingDeck: Record<string, FlashcardItem> | null = null;
+
+        if (parsed && typeof parsed === 'object' && parsed.deck && typeof parsed.deck === 'object') {
+          incomingDeck = parsed.deck as Record<string, FlashcardItem>;
+        } else if (
+          parsed &&
+          typeof parsed === 'object' &&
+          Object.values(parsed).some(
+            (v) => v && typeof v === 'object' && 'entry' in v && 'fsrsCard' in v
+          )
+        ) {
+          incomingDeck = parsed as Record<string, FlashcardItem>;
+        }
+
+        if (!incomingDeck) {
+          triggerToast('檔案格式不符，請選擇正確的學測辭典 JSON 備份檔');
+          return;
+        }
+
+        const keys = Object.keys(incomingDeck);
+        const newWordsCount = keys.filter((k) => !deck[k.toLowerCase()]).length;
+
+        setPendingBackup({
+          fileName: file.name,
+          payload: {
+            ...parsed,
+            deck: incomingDeck,
+          },
+          totalWords: keys.length,
+          newWordsCount,
+        });
+      } catch {
+        triggerToast('JSON 檔案解析失敗，請確認檔案未損毀');
+      }
+    };
+    reader.onerror = () => triggerToast('讀取檔案失敗');
+    reader.readAsText(file);
+  };
+
+  const applyBackupRestore = (mode: 'merge' | 'overwrite') => {
+    if (!pendingBackup) return;
+    stopCommutePlayer();
+
+    const { payload } = pendingBackup;
+    const normalizedIncomingDeck: Record<string, FlashcardItem> = {};
+
+    Object.entries(payload.deck || {}).forEach(([rawKey, item]) => {
+      if (!item?.entry?.word) return;
+      const key = item.entry.word.toLowerCase() || rawKey.toLowerCase();
+      normalizedIncomingDeck[key] = {
+        entry: item.entry,
+        fsrsCard: hydrateFsrsCard(item.fsrsCard),
+      };
+    });
+
+    if (mode === 'overwrite') {
+      setDeck(normalizedIncomingDeck);
+      localStorage.setItem(DECK_KEY, JSON.stringify(normalizedIncomingDeck));
+
+      if (payload.cache && typeof payload.cache === 'object') {
+        setCache(payload.cache);
+        localStorage.setItem(CACHE_KEY, JSON.stringify(payload.cache));
+      }
+      if (Array.isArray(payload.history)) {
+        setHistory(payload.history);
+        localStorage.setItem(HISTORY_KEY, JSON.stringify(payload.history));
+      }
+      if (Array.isArray(payload.stories)) {
+        setSavedStories(payload.stories);
+        if (payload.stories[0]) setCurrentStory(payload.stories[0]);
+        localStorage.setItem(STORIES_KEY, JSON.stringify(payload.stories));
+      }
+      if (Array.isArray(payload.extra7000Words)) {
+        setExtra7000Words(payload.extra7000Words);
+        localStorage.setItem(EXTRA_7000_KEY, JSON.stringify(payload.extra7000Words));
+      }
+      if (Array.isArray(payload.extraConfusables)) {
+        setExtraConfusables(payload.extraConfusables);
+        localStorage.setItem(EXTRA_CONFUSABLES_KEY, JSON.stringify(payload.extraConfusables));
+      }
+
+      setCommuteIndex(0);
+      setPendingBackup(null);
+      triggerToast(`已完整還原備份（共 ${Object.keys(normalizedIncomingDeck).length} 字）`);
+      return;
+    }
+
+    // 智慧合併模式：保留兩邊不重複單字，重複單字保留複習進度較新／次數較多者
+    const mergedDeck: Record<string, FlashcardItem> = { ...deck };
+    Object.entries(normalizedIncomingDeck).forEach(([key, incomingItem]) => {
+      const existing = mergedDeck[key];
+      if (!existing) {
+        mergedDeck[key] = incomingItem;
+      } else {
+        const existingLast = existing.fsrsCard.last_review
+          ? new Date(existing.fsrsCard.last_review).getTime()
+          : 0;
+        const incomingLast = incomingItem.fsrsCard.last_review
+          ? new Date(incomingItem.fsrsCard.last_review).getTime()
+          : 0;
+        if (
+          incomingLast > existingLast ||
+          (incomingItem.fsrsCard.reps || 0) > (existing.fsrsCard.reps || 0)
+        ) {
+          mergedDeck[key] = incomingItem;
+        }
+      }
+    });
+    setDeck(mergedDeck);
+    localStorage.setItem(DECK_KEY, JSON.stringify(mergedDeck));
+
+    if (payload.cache && typeof payload.cache === 'object') {
+      const mergedCache = { ...payload.cache, ...cache };
+      setCache(mergedCache);
+      localStorage.setItem(CACHE_KEY, JSON.stringify(mergedCache));
+    }
+
+    if (Array.isArray(payload.history)) {
+      const mergedHistory = Array.from(new Set([...history, ...payload.history])).slice(0, 15);
+      setHistory(mergedHistory);
+      localStorage.setItem(HISTORY_KEY, JSON.stringify(mergedHistory));
+    }
+
+    if (Array.isArray(payload.stories) && payload.stories.length > 0) {
+      const existingIds = new Set(savedStories.map((s) => s.id));
+      const mergedStories = [
+        ...savedStories,
+        ...payload.stories.filter((s) => !existingIds.has(s.id)),
+      ].slice(0, 8);
+      setSavedStories(mergedStories);
+      if (!currentStory && mergedStories[0]) setCurrentStory(mergedStories[0]);
+      localStorage.setItem(STORIES_KEY, JSON.stringify(mergedStories));
+    }
+
+    if (Array.isArray(payload.extra7000Words) && payload.extra7000Words.length > 0) {
+      const wordMap = new Map<string, GsatWordItem>();
+      [...extra7000Words, ...payload.extra7000Words].forEach((w) => {
+        wordMap.set(w.word.toLowerCase(), w);
+      });
+      const merged7000 = Array.from(wordMap.values());
+      setExtra7000Words(merged7000);
+      localStorage.setItem(EXTRA_7000_KEY, JSON.stringify(merged7000));
+    }
+
+    if (Array.isArray(payload.extraConfusables) && payload.extraConfusables.length > 0) {
+      const titleMap = new Map<string, ConfusableGroup>();
+      [...extraConfusables, ...payload.extraConfusables].forEach((g) => {
+        titleMap.set(g.title, g);
+      });
+      const mergedConf = Array.from(titleMap.values());
+      setExtraConfusables(mergedConf);
+      localStorage.setItem(EXTRA_CONFUSABLES_KEY, JSON.stringify(mergedConf));
+    }
+
+    setCommuteIndex(0);
+    setPendingBackup(null);
+    triggerToast(`合併完成！目前單字本共有 ${Object.keys(mergedDeck).length} 個單字`);
+  };
 
   const speak = useCallback(
     (text: string) => {
@@ -2422,7 +2651,6 @@ export default function DictionaryApp() {
         {/* ==================== 分頁三：學測高頻易混淆字＆動詞片語辨析特訓 ==================== */}
         {tab === 'confusable' && (
           <div className="space-y-4">
-            {/* 頂部功能切換與篩選列 */}
             <div className="bg-white rounded-3xl border border-sky-100 shadow-[0_8px_30px_rgba(14,116,144,0.05)] p-5 space-y-4">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div>
@@ -2521,7 +2749,6 @@ export default function DictionaryApp() {
               </div>
             </div>
 
-            {/* 子分頁 A：辨析對照卡 */}
             {confusableSubTab === 'cards' && (
               <div className="space-y-4">
                 {filteredConfusableGroups.map((group) => {
@@ -2667,7 +2894,6 @@ export default function DictionaryApp() {
               </div>
             )}
 
-            {/* 子分頁 B：5 題快問快答實戰特訓 */}
             {confusableSubTab === 'quiz' && (
               <div className="bg-white rounded-3xl border border-sky-100 shadow-[0_8px_30px_rgba(14,116,144,0.05)] p-5 sm:p-6 space-y-5">
                 <div className="flex items-center justify-between">
@@ -3657,9 +3883,52 @@ export default function DictionaryApp() {
           </div>
         )}
 
-        {/* ==================== 分頁六：單字本管理 ＋ 通勤自動語音連播 ==================== */}
+        {/* ==================== 分頁六：單字本管理 ＋ JSON 備份還原 ＋ 通勤語音連播 ==================== */}
         {tab === 'deck' && (
           <div className="space-y-4">
+            {/* 跨裝置 JSON 匯出／還原備份卡片 */}
+            <div className="bg-white rounded-2xl border border-sky-100 shadow-[0_4px_20px_rgba(14,116,144,0.03)] p-4 flex flex-wrap items-center justify-between gap-3">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <div className="w-9 h-9 rounded-xl bg-sky-50 text-sky-600 flex items-center justify-center shrink-0">
+                  <FileJson className="w-4 h-4" />
+                </div>
+                <div className="min-w-0">
+                  <h2 className="text-xs sm:text-sm font-bold text-slate-800">
+                    單字本備份與跨裝置轉移（.json）
+                  </h2>
+                  <p className="text-[11px] text-slate-500 truncate">
+                    目前本機共 {totalDeckCount} 字 · 匯出後傳到手機即可合併記憶進度
+                  </p>
+                </div>
+              </div>
+
+              <div className="flex items-center gap-2 shrink-0">
+                <input
+                  ref={backupFileInputRef}
+                  type="file"
+                  accept=".json,application/json"
+                  onChange={handleImportFileSelect}
+                  className="hidden"
+                />
+
+                <button
+                  type="button"
+                  onClick={() => backupFileInputRef.current?.click()}
+                  className="px-3 py-2 rounded-xl bg-sky-50 text-sky-700 border border-sky-200/90 hover:bg-sky-100 text-xs font-medium inline-flex items-center gap-1.5 transition"
+                >
+                  <Upload className="w-3.5 h-3.5" /> 匯入還原
+                </button>
+
+                <button
+                  type="button"
+                  onClick={handleExportBackup}
+                  className="px-3 py-2 rounded-xl bg-sky-600 text-white hover:bg-sky-700 text-xs font-medium inline-flex items-center gap-1.5 shadow-2xs transition"
+                >
+                  <Download className="w-3.5 h-3.5" /> 匯出備份
+                </button>
+              </div>
+            </div>
+
             {totalDeckCount > 0 && (
               <div className="bg-gradient-to-br from-sky-600 to-blue-700 text-white rounded-3xl p-5 shadow-[0_10px_28px_rgba(2,132,199,0.22)] space-y-4">
                 <div className="flex items-center justify-between gap-2">
@@ -3818,7 +4087,7 @@ export default function DictionaryApp() {
             {filteredDeckList.length === 0 ? (
               <div className="bg-white rounded-3xl border border-sky-100 p-12 text-center text-sm text-slate-500">
                 {totalDeckCount === 0
-                  ? '單字本還是空的，可以到「7000字」或「易混淆」按級別批量收錄單字！'
+                  ? '單字本還是空的，可以到「7000字」或「易混淆」按級別批量收錄單字，或從上方匯入備份檔！'
                   : '沒有符合篩選條件的單字。'}
               </div>
             ) : (
@@ -3902,6 +4171,75 @@ export default function DictionaryApp() {
           </div>
         )}
       </div>
+
+      {/* JSON 匯入確認彈窗 */}
+      {pendingBackup && (
+        <div
+          onClick={() => setPendingBackup(null)}
+          className="fixed inset-0 bg-slate-900/45 backdrop-blur-xs z-40 flex items-end sm:items-center justify-center p-4"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="bg-white rounded-3xl max-w-md w-full p-6 space-y-4 shadow-xl border border-sky-100"
+          >
+            <div className="flex items-center justify-between">
+              <h3 className="font-bold text-base text-slate-900 flex items-center gap-2">
+                <FileJson className="w-5 h-5 text-sky-600" />
+                確認匯入單字備份檔
+              </h3>
+              <button
+                type="button"
+                onClick={() => setPendingBackup(null)}
+                className="p-1.5 rounded-full text-slate-400 hover:bg-slate-100"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="p-3.5 rounded-2xl bg-[#F7FAFC] border border-sky-100 space-y-1.5 text-xs sm:text-sm">
+              <p className="text-slate-600 truncate">
+                <span className="font-semibold text-slate-800">檔案名稱：</span>
+                {pendingBackup.fileName}
+              </p>
+              {pendingBackup.payload.exportedAt && (
+                <p className="text-slate-600">
+                  <span className="font-semibold text-slate-800">匯出時間：</span>
+                  {new Date(pendingBackup.payload.exportedAt).toLocaleString('zh-TW')}
+                </p>
+              )}
+              <p className="text-slate-600">
+                <span className="font-semibold text-slate-800">內含單字：</span>
+                共 <strong className="text-sky-700">{pendingBackup.totalWords}</strong> 字（其中{' '}
+                <strong className="text-teal-700">{pendingBackup.newWordsCount}</strong> 字為目前裝置未收錄的新字）
+              </p>
+            </div>
+
+            <div className="space-y-2 pt-1">
+              <button
+                type="button"
+                onClick={() => applyBackupRestore('merge')}
+                className="w-full py-3 px-4 bg-gradient-to-r from-sky-500 to-blue-600 text-white text-sm font-medium rounded-2xl hover:opacity-95 shadow-sm transition text-left flex items-center justify-between"
+              >
+                <div>
+                  <p className="font-bold">智慧合併（推薦）</p>
+                  <p className="text-[11px] text-sky-100 mt-0.5">
+                    保留兩邊所有單字，重複單字自動取複習進度較新者
+                  </p>
+                </div>
+                <Check className="w-5 h-5 shrink-0" />
+              </button>
+
+              <button
+                type="button"
+                onClick={() => applyBackupRestore('overwrite')}
+                className="w-full py-2.5 px-4 bg-slate-100 hover:bg-rose-50 text-slate-700 hover:text-rose-700 text-xs sm:text-sm font-medium rounded-2xl transition text-left"
+              >
+                完全覆蓋本機資料（以備份檔為準，清除目前未備份的新字）
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* PWA 手機安裝教學彈窗 */}
       {showInstallModal && (
