@@ -2,9 +2,18 @@ import { NextResponse } from 'next/server';
 
 export async function POST(request: Request) {
   try {
-    const { category = 'spelling', excludeTitles = [] } = (await request.json()) as {
+    const {
+      category = 'spelling',
+      excludeTitles = [],
+      randomLetters = [],
+      randomAngle = '',
+      randomSeed,
+    } = (await request.json()) as {
       category?: 'spelling' | 'phrasal';
       excludeTitles?: string[];
+      randomLetters?: string[];
+      randomAngle?: string;
+      randomSeed?: number;
     };
 
     const topicDesc =
@@ -14,6 +23,20 @@ export async function POST(request: Request) {
 
     const excludeText =
       excludeTitles.length > 0 ? excludeTitles.slice(-30).join(' | ') : '無';
+
+    const randomParts: string[] = [];
+    if (randomAngle) {
+      randomParts.push(`本次出題切入角度為「${randomAngle}」`);
+    }
+    if (randomLetters.length > 0) {
+      randomParts.push(
+        `請優先從英文字母「${randomLetters.join('、')}」開頭的單字或核心動詞中發想題組`
+      );
+    }
+    const randomInstruction =
+      randomParts.length > 0
+        ? `\n6. 本次隨機命題條件（隨機種子 #${randomSeed ?? 1}）：${randomParts.join('；')}，請勿直接使用上方括號內的舉例題組。`
+        : '';
 
     const prompt = `請針對台灣高中生準備大學學測，設計 1 組全新的「${topicDesc}」。
 
@@ -45,7 +68,7 @@ export async function POST(request: Request) {
       "explanation_zh": "繁體中文解析"
     }
   ]
-}`;
+}${randomInstruction}`;
 
     const response = await fetch(`${process.env.AI_BASE_URL}/chat/completions`, {
       method: 'POST',
@@ -56,7 +79,7 @@ export async function POST(request: Request) {
       body: JSON.stringify({
         model: process.env.AI_MODEL,
         response_format: { type: 'json_object' },
-        temperature: 0.55,
+        temperature: 0.75,
         messages: [
           {
             role: 'system',
