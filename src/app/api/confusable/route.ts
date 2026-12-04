@@ -1,4 +1,5 @@
 import { NextResponse } from 'next/server';
+import { callAiForJson } from '@/lib/ai';
 
 export async function POST(request: Request) {
   try {
@@ -70,39 +71,23 @@ export async function POST(request: Request) {
   ]
 }${randomInstruction}`;
 
-    const response = await fetch(`${process.env.AI_BASE_URL}/chat/completions`, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${process.env.AI_API_KEY}`,
-      },
-      body: JSON.stringify({
-        model: process.env.AI_MODEL,
-        response_format: { type: 'json_object' },
-        temperature: 0.75,
-        messages: [
-          {
-            role: 'system',
-            content:
-              '你是專精於台灣大學學測（GSAT）詞彙題與克漏字命題分析的英語名師，只輸出合法 JSON。',
-          },
-          { role: 'user', content: prompt },
-        ],
-      }),
+    const parsed = await callAiForJson({
+      temperature: 0.75,
+      messages: [
+        {
+          role: 'system',
+          content:
+            '你是專精於台灣大學學測（GSAT）詞彙題與克漏字命題分析的英語名師，只輸出合法 JSON。',
+        },
+        { role: 'user', content: prompt },
+      ],
     });
-
-    if (!response.ok) {
-      const errText = await response.text();
-      return NextResponse.json({ error: `AI 生成錯誤: ${errText}` }, { status: 502 });
-    }
-
-    const data = await response.json();
-    const content = data.choices?.[0]?.message?.content;
-    const parsed = JSON.parse(content);
 
     return NextResponse.json(parsed);
   } catch (error) {
     console.error('Confusable API error:', error);
-    return NextResponse.json({ error: '易混淆字組生成失敗，請稍後再試' }, { status: 500 });
+    const message =
+      error instanceof Error ? error.message : '易混淆字組生成失敗，請稍後再試';
+    return NextResponse.json({ error: message }, { status: 503 });
   }
 }
