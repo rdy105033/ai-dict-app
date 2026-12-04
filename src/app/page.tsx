@@ -54,6 +54,7 @@ import {
   Loader2,
   Award,
   Scale,
+  Shuffle,
 } from 'lucide-react';
 
 interface Definition {
@@ -168,6 +169,48 @@ const STORY_TOPICS = [
   '人文歷史與文化',
 ];
 
+const HIGH_YIELD_LETTERS = [
+  'A', 'B', 'C', 'D', 'E', 'F', 'G', 'H', 'I', 'L',
+  'M', 'N', 'O', 'P', 'R', 'S', 'T', 'U', 'V', 'W',
+];
+
+const RANDOM_GSAT_DOMAINS = [
+  '科技趨勢與人工智慧',
+  '環境變遷與永續生態',
+  '心理學與人際行為',
+  '醫療健康與生物科技',
+  '社會經濟與消費文化',
+  '歷史人文與藝術美學',
+  '教育學習與職涯發展',
+  '自然科學與太空探索',
+];
+
+const RANDOM_CONFUSABLE_ANGLES = [
+  '拼字僅差一兩個字母的形近動詞或形容詞（如 adapt / adopt / adept）',
+  '發音相近但字義與詞性完全不同的易混字（如 compliment / complement）',
+  '同一字根衍生出不同字尾、考題最愛混淆的形容詞組（如 respectable / respectful / respective）',
+  '同一高頻核心動詞搭配不同介系詞或副詞的動詞片語家族（如 turn / put / take / bring / make）',
+  '台灣高中生在學測翻譯與克漏字最常誤用的雙胞胎字彙',
+];
+
+/** 無偏差 Fisher-Yates 隨機洗牌 */
+function fisherYatesShuffle<T>(items: readonly T[]): T[] {
+  const arr = [...items];
+  for (let i = arr.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [arr[i], arr[j]] = [arr[j], arr[i]];
+  }
+  return arr;
+}
+
+function pickRandomLetters(count = 4): string[] {
+  return fisherYatesShuffle(HIGH_YIELD_LETTERS).slice(0, count);
+}
+
+function pickRandomOne<T>(items: readonly T[]): T {
+  return items[Math.floor(Math.random() * items.length)];
+}
+
 function hydrateFsrsCard(raw: Card): Card {
   const base = createEmptyCard(new Date());
   return {
@@ -275,20 +318,24 @@ export default function DictionaryApp() {
   const [history, setHistory] = useState<string[]>([]);
   const [deck, setDeck] = useState<Record<string, FlashcardItem>>({});
 
-  // 7000 單字分級推薦狀態
+  // 7000 單字分級推薦狀態（含隨機種子與最新 AI 生成批次置頂）
   const [selectedLevelGroup, setSelectedLevelGroup] = useState<CeecLevelGroup>('4');
   const [extra7000Words, setExtra7000Words] = useState<GsatWordItem[]>([]);
+  const [latest7000Words, setLatest7000Words] = useState<string[]>([]);
+  const [vocab7000ShuffleSeed, setVocab7000ShuffleSeed] = useState<number>(0);
   const [loadingMore7000, setLoadingMore7000] = useState(false);
   const [hideCollected7000, setHideCollected7000] = useState(false);
 
-  // 易混淆字與動詞片語特訓狀態
+  // 易混淆字與動詞片語特訓狀態（含隨機種子與防撞題紀錄）
   const [confusableSubTab, setConfusableSubTab] = useState<'cards' | 'quiz'>('cards');
   const [confusableFilter, setConfusableFilter] = useState<'all' | ConfusableCategory>('all');
   const [extraConfusables, setExtraConfusables] = useState<ConfusableGroup[]>([]);
+  const [confusableShuffleSeed, setConfusableShuffleSeed] = useState<number>(0);
   const [loadingMoreConfusable, setLoadingMoreConfusable] = useState(false);
   const [drillQuestions, setDrillQuestions] = useState<ConfusableDrillItem[]>([]);
   const [drillAnswers, setDrillAnswers] = useState<Record<number, string>>({});
   const [drillSubmitted, setDrillSubmitted] = useState(false);
+  const seenDrillSentencesRef = useRef<Set<string>>(new Set());
 
   // 考卷拍照 OCR 狀態
   const [ocrLoading, setOcrLoading] = useState(false);
@@ -364,6 +411,12 @@ export default function DictionaryApp() {
     setTimeout(() => {
       setToast((prev) => (prev === msg ? null : prev));
     }, 2600);
+  }, []);
+
+  // 客戶端掛載時初始化隨機種子（避免 SSR hydration 不一致）
+  useEffect(() => {
+    setVocab7000ShuffleSeed(Math.random() + 0.001);
+    setConfusableShuffleSeed(Math.random() + 0.001);
   }, []);
 
   useEffect(() => {
@@ -575,7 +628,6 @@ export default function DictionaryApp() {
       return;
     }
 
-    // 智慧合併模式：保留兩邊不重複單字，重複單字保留複習進度較新／次數較多者
     const mergedDeck: Record<string, FlashcardItem> = { ...deck };
     Object.entries(normalizedIncomingDeck).forEach(([key, incomingItem]) => {
       const existing = mergedDeck[key];
@@ -799,10 +851,11 @@ export default function DictionaryApp() {
     [cache]
   );
 
-  // ==================== 7000 單字分級推薦邏輯 ====================
+  // ==================== 7000 單字分級推薦（隨機洗牌＋新推薦置頂） ====================
   const all7000Words = useMemo(() => {
     const map = new Map<string, GsatWordItem>();
-    [...INITIAL_GSAT_7000_WORDS, ...extra7000Words].forEach((item) => {
+    // 將 AI 新擴充單字放前面去重
+    [...extra7000Words, ...INITIAL_GSAT_7000_WORDS].forEach((item) => {
       const key = item.word.toLowerCase();
       if (!map.has(key)) {
         map.set(key, item);
@@ -817,19 +870,27 @@ export default function DictionaryApp() {
     [selectedLevelGroup]
   );
 
+  // 依隨機種子洗牌目前級別單字，並把剛剛按「AI 再推薦」產出的最新一批置頂
+  const shuffledLevelWords = useMemo(() => {
+    const groupWords = all7000Words.filter((w) => w.levelGroup === selectedLevelGroup);
+    if (vocab7000ShuffleSeed === 0) return groupWords;
+
+    const latestSet = new Set(latest7000Words.map((w) => w.toLowerCase()));
+    const pinnedNew = groupWords.filter((w) => latestSet.has(w.word.toLowerCase()));
+    const restPool = groupWords.filter((w) => !latestSet.has(w.word.toLowerCase()));
+
+    return [...pinnedNew, ...fisherYatesShuffle(restPool)];
+  }, [all7000Words, selectedLevelGroup, vocab7000ShuffleSeed, latest7000Words]);
+
   const currentLevelWords = useMemo(() => {
-    return all7000Words.filter((w) => {
-      if (w.levelGroup !== selectedLevelGroup) return false;
-      if (hideCollected7000 && deck[w.word.toLowerCase()]) return false;
-      return true;
-    });
-  }, [all7000Words, selectedLevelGroup, hideCollected7000, deck]);
+    if (!hideCollected7000) return shuffledLevelWords;
+    return shuffledLevelWords.filter((w) => !deck[w.word.toLowerCase()]);
+  }, [shuffledLevelWords, hideCollected7000, deck]);
 
   const currentLevelStats = useMemo(() => {
-    const groupWords = all7000Words.filter((w) => w.levelGroup === selectedLevelGroup);
-    const collected = groupWords.filter((w) => Boolean(deck[w.word.toLowerCase()])).length;
-    return { total: groupWords.length, collected };
-  }, [all7000Words, selectedLevelGroup, deck]);
+    const collected = shuffledLevelWords.filter((w) => Boolean(deck[w.word.toLowerCase()])).length;
+    return { total: shuffledLevelWords.length, collected };
+  }, [shuffledLevelWords, deck]);
 
   const handleToggle7000Word = (item: GsatWordItem) => {
     const key = item.word.toLowerCase();
@@ -862,16 +923,15 @@ export default function DictionaryApp() {
     }
   };
 
+  // 從洗牌後的清單隨機抽取最多 10 個未收錄單字
   const handleBatchAddLevelWords = () => {
-    const uncollected = all7000Words.filter(
-      (w) => w.levelGroup === selectedLevelGroup && !deck[w.word.toLowerCase()]
-    );
+    const uncollected = shuffledLevelWords.filter((w) => !deck[w.word.toLowerCase()]);
     if (uncollected.length === 0) {
       triggerToast('本級別目前顯示的單字已全部收錄！');
       return;
     }
 
-    const batch = uncollected.slice(0, 10);
+    const batch = fisherYatesShuffle(uncollected).slice(0, 10);
     const updatedDeck = { ...deck };
     const wordsToEnrich: string[] = [];
 
@@ -891,7 +951,7 @@ export default function DictionaryApp() {
 
     setDeck(updatedDeck);
     localStorage.setItem(DECK_KEY, JSON.stringify(updatedDeck));
-    triggerToast(`已批量收錄 ${batch.length} 個 Level ${selectedLevelGroup} 單字！`);
+    triggerToast(`已隨機收錄 ${batch.length} 個 Level ${selectedLevelGroup} 單字！`);
 
     if (wordsToEnrich.length > 0) {
       void enrichWordsInBackground(wordsToEnrich);
@@ -904,12 +964,18 @@ export default function DictionaryApp() {
       const excludeWords = Array.from(
         new Set([...all7000Words.map((w) => w.word), ...Object.keys(deck)])
       );
+      const randomLetters = pickRandomLetters(5);
+      const randomTheme = pickRandomOne(RANDOM_GSAT_DOMAINS);
+
       const res = await fetch('/api/recommend', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           levelGroup: selectedLevelGroup,
           excludeWords,
+          randomLetters,
+          randomTheme,
+          randomSeed: Math.floor(Math.random() * 100000),
         }),
       });
       const data = await res.json();
@@ -938,8 +1004,9 @@ export default function DictionaryApp() {
 
       const nextExtra = [...incoming, ...extra7000Words];
       setExtra7000Words(nextExtra);
+      setLatest7000Words(incoming.map((w) => w.word));
       localStorage.setItem(EXTRA_7000_KEY, JSON.stringify(nextExtra));
-      triggerToast(`已為你新增 ${incoming.length} 個同級高頻單字！`);
+      triggerToast(`已新增 ${incoming.length} 個新單字並置頂顯示！`);
     } catch (err) {
       triggerToast(err instanceof Error ? err.message : '推薦生成失敗');
     } finally {
@@ -947,10 +1014,13 @@ export default function DictionaryApp() {
     }
   };
 
-  // ==================== 易混淆字與動詞片語辨析邏輯 ====================
+  // ==================== 易混淆字與動詞片語辨析（卡片洗牌＋測驗防撞題＋選項打亂） ====================
   const allConfusableGroups = useMemo(() => {
-    return [...extraConfusables, ...INITIAL_CONFUSABLE_GROUPS];
-  }, [extraConfusables]);
+    if (confusableShuffleSeed === 0) {
+      return [...extraConfusables, ...INITIAL_CONFUSABLE_GROUPS];
+    }
+    return [...extraConfusables, ...fisherYatesShuffle(INITIAL_CONFUSABLE_GROUPS)];
+  }, [extraConfusables, confusableShuffleSeed]);
 
   const filteredConfusableGroups = useMemo(() => {
     if (confusableFilter === 'all') return allConfusableGroups;
@@ -970,14 +1040,33 @@ export default function DictionaryApp() {
         group.quizzes.forEach((q) => {
           pool.push({
             ...q,
+            // 每題的四個選項也做無偏差洗牌
+            options: fisherYatesShuffle(q.options),
             groupTitle: group.title,
             category: group.category,
           });
         });
       });
 
-      const shuffled = [...pool].sort(() => Math.random() - 0.5).slice(0, 5);
-      setDrillQuestions(shuffled);
+      // 優先挑選本輪還沒練過的新題目，避免重複撞題
+      const unseenPool = pool.filter((q) => !seenDrillSentencesRef.current.has(q.sentence));
+      let selected: ConfusableDrillItem[] = [];
+
+      if (unseenPool.length >= 5) {
+        selected = fisherYatesShuffle(unseenPool).slice(0, 5);
+      } else {
+        // 題庫快抽完時，先把沒看過的都選入，並重置已看紀錄再補足 5 題
+        const seenPool = pool.filter((q) => seenDrillSentencesRef.current.has(q.sentence));
+        seenDrillSentencesRef.current.clear();
+        selected = [
+          ...fisherYatesShuffle(unseenPool),
+          ...fisherYatesShuffle(seenPool).slice(0, Math.max(0, 5 - unseenPool.length)),
+        ];
+      }
+
+      selected.forEach((q) => seenDrillSentencesRef.current.add(q.sentence));
+
+      setDrillQuestions(selected);
       setDrillAnswers({});
       setDrillSubmitted(false);
     },
@@ -1044,6 +1133,8 @@ export default function DictionaryApp() {
       const targetCategory: ConfusableCategory =
         confusableFilter === 'phrasal' ? 'phrasal' : 'spelling';
       const excludeTitles = allConfusableGroups.map((g) => g.title);
+      const randomLetters = pickRandomLetters(4);
+      const randomAngle = pickRandomOne(RANDOM_CONFUSABLE_ANGLES);
 
       const res = await fetch('/api/confusable', {
         method: 'POST',
@@ -1051,6 +1142,9 @@ export default function DictionaryApp() {
         body: JSON.stringify({
           category: targetCategory,
           excludeTitles,
+          randomLetters,
+          randomAngle,
+          randomSeed: Math.floor(Math.random() * 100000),
         }),
       });
       const data = await res.json();
@@ -2478,24 +2572,38 @@ export default function DictionaryApp() {
               </div>
 
               <div className="space-y-3 pt-1 border-t border-sky-50">
-                <div className="flex items-center justify-between text-xs">
+                <div className="flex items-center justify-between text-xs gap-2">
                   <span className="text-slate-500">
                     本級別收錄進度：
                     <strong className="text-sky-700 ml-1">
                       {currentLevelStats.collected} / {currentLevelStats.total} 字
                     </strong>
                   </span>
-                  <button
-                    type="button"
-                    onClick={() => setHideCollected7000((v) => !v)}
-                    className={`px-2.5 py-1 rounded-lg transition ${
-                      hideCollected7000
-                        ? 'bg-sky-100 text-sky-800 font-semibold'
-                        : 'text-slate-500 hover:bg-slate-100'
-                    }`}
-                  >
-                    {hideCollected7000 ? '✓ 僅顯示未收錄' : '隱藏已收錄'}
-                  </button>
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setLatest7000Words([]);
+                        setVocab7000ShuffleSeed(Math.random() + 0.001);
+                        triggerToast('已重新隨機洗牌單字順序');
+                      }}
+                      className="px-2.5 py-1 rounded-lg bg-sky-50 text-sky-700 hover:bg-sky-100 font-medium inline-flex items-center gap-1 transition"
+                      title="重新打亂目前列表順序"
+                    >
+                      <Shuffle className="w-3 h-3" /> 洗牌
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setHideCollected7000((v) => !v)}
+                      className={`px-2.5 py-1 rounded-lg transition ${
+                        hideCollected7000
+                          ? 'bg-sky-100 text-sky-800 font-semibold'
+                          : 'text-slate-500 hover:bg-slate-100'
+                      }`}
+                    >
+                      {hideCollected7000 ? '✓ 僅顯示未收錄' : '隱藏已收錄'}
+                    </button>
+                  </div>
                 </div>
 
                 <div className="w-full h-1.5 bg-sky-100 rounded-full overflow-hidden">
@@ -2520,7 +2628,7 @@ export default function DictionaryApp() {
                     className="flex-1 py-2.5 px-3.5 bg-gradient-to-r from-sky-500 to-blue-600 text-white text-xs sm:text-sm font-medium rounded-2xl hover:opacity-95 shadow-sm inline-flex items-center justify-center gap-1.5 transition"
                   >
                     <BookmarkPlus className="w-4 h-4" />
-                    一鍵收藏未收錄單字（最多 10 字）
+                    隨機收藏 10 個未收錄單字
                   </button>
 
                   <button
@@ -2570,6 +2678,9 @@ export default function DictionaryApp() {
               <div className="space-y-2.5">
                 {currentLevelWords.map((item) => {
                   const isCollected = Boolean(deck[item.word.toLowerCase()]);
+                  const isNewlyGenerated = latest7000Words.some(
+                    (w) => w.toLowerCase() === item.word.toLowerCase()
+                  );
 
                   return (
                     <div
@@ -2577,7 +2688,9 @@ export default function DictionaryApp() {
                       className={`p-4 rounded-2xl border transition flex items-center justify-between gap-3 ${
                         isCollected
                           ? 'bg-teal-50/35 border-teal-200/80'
-                          : 'bg-white border-sky-100 shadow-[0_2px_10px_rgba(14,116,144,0.03)] hover:border-sky-300'
+                          : isNewlyGenerated
+                            ? 'bg-sky-50/40 border-sky-300 shadow-[0_2px_12px_rgba(14,116,144,0.06)]'
+                            : 'bg-white border-sky-100 shadow-[0_2px_10px_rgba(14,116,144,0.03)] hover:border-sky-300'
                       }`}
                     >
                       <div
@@ -2585,6 +2698,11 @@ export default function DictionaryApp() {
                         className="flex-1 cursor-pointer min-w-0"
                       >
                         <div className="flex items-center gap-2 flex-wrap">
+                          {isNewlyGenerated && (
+                            <span className="px-2 py-0.5 text-[10px] font-bold bg-sky-600 text-white rounded-full">
+                              NEW
+                            </span>
+                          )}
                           <span className="font-bold text-base sm:text-lg text-slate-900 hover:text-sky-700">
                             {item.word}
                           </span>
@@ -2721,22 +2839,35 @@ export default function DictionaryApp() {
                 </div>
 
                 {confusableSubTab === 'cards' ? (
-                  <button
-                    type="button"
-                    disabled={loadingMoreConfusable}
-                    onClick={handleGenerateMoreConfusable}
-                    className="px-3.5 py-1.5 rounded-xl bg-sky-50 text-sky-700 border border-sky-200/90 hover:bg-sky-100 text-xs font-medium inline-flex items-center gap-1.5 disabled:opacity-50 transition"
-                  >
-                    {loadingMoreConfusable ? (
-                      <>
-                        <Loader2 className="w-3.5 h-3.5 animate-spin" /> AI 出題中...
-                      </>
-                    ) : (
-                      <>
-                        <Sparkles className="w-3.5 h-3.5" /> AI 再出一組
-                      </>
-                    )}
-                  </button>
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setConfusableShuffleSeed(Math.random() + 0.001);
+                        triggerToast('已重新洗牌辨析題組順序');
+                      }}
+                      className="px-3 py-1.5 rounded-xl bg-slate-100 text-slate-700 hover:bg-slate-200 text-xs font-medium inline-flex items-center gap-1 transition"
+                      title="重新洗牌題組"
+                    >
+                      <Shuffle className="w-3.5 h-3.5" /> 洗牌
+                    </button>
+                    <button
+                      type="button"
+                      disabled={loadingMoreConfusable}
+                      onClick={handleGenerateMoreConfusable}
+                      className="px-3.5 py-1.5 rounded-xl bg-sky-50 text-sky-700 border border-sky-200/90 hover:bg-sky-100 text-xs font-medium inline-flex items-center gap-1.5 disabled:opacity-50 transition"
+                    >
+                      {loadingMoreConfusable ? (
+                        <>
+                          <Loader2 className="w-3.5 h-3.5 animate-spin" /> AI 出題中...
+                        </>
+                      ) : (
+                        <>
+                          <Sparkles className="w-3.5 h-3.5" /> AI 再出一組
+                        </>
+                      )}
+                    </button>
+                  </div>
                 ) : (
                   <button
                     type="button"
