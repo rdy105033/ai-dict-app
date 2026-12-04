@@ -1,116 +1,77 @@
 import { NextResponse } from 'next/server';
+import { callAiForJson } from '@/lib/ai';
 
-const SYSTEM_PROMPT = `你是一位專精於台灣高中英語教學與大學學測（GSAT）命題趨勢的雙語辭典編纂者。請針對使用者查詢的英文單字或片語，輸出繁體中文（台灣習慣用語）的深度學習解析。
+export const maxDuration = 30;
 
-請嚴格遵守以下五個部分的內容規範，並輸出合法 JSON：
+export async function POST(request: Request) {
+  try {
+    const { word } = (await request.json()) as { word?: string };
+    const cleanWord = word?.trim();
 
-1. 基本資訊：
-   - phonetic_kk：提供標準 KK 音標（例如 [əˋdɪktɪd]）。
-   - word_forms：列出詞性變化（如動詞三態、名詞單複數、常見衍生詞性與簡短中文）。
-   - definitions：列出高中考試最常考的 1-3 個核心釋義，標註詞性縮寫（n., v., adj., adv., prep. 等）。
+    if (!cleanWord) {
+      return NextResponse.json({ error: '請輸入要查詢的英文單字或片語' }, { status: 400 });
+    }
 
-2. 常見搭配詞 (collocations)：
-   - 列出 3-4 個最道地的動賓、形名或介系詞搭配（寫作與克漏字重點），並附上簡短中文翻譯。
+    const prompt = `請為準備台灣大學學測（GSAT）的高中生解析英文單字或片語：「${cleanWord}」。
 
-3. 同意字與反義字：
-   - synonyms：列出 2-3 個高中大考中心字彙表 Level 3 - Level 5 程度的替換字，並用一句話說明語氣、正式程度或用法上的細微差異（方便作文替換）。
-   - antonyms：列出 1-2 個常見反義字與簡短中文。
-
-4. 核心文法與句型 (grammar_usage)：
-   - 條列 1-3 點該單字的特殊文法規則（如後接 V-ing 或 to V、及物/不及物、必搭介系詞、或易混淆字辨析）。
-
-5. 學測級例句 (examples)：
-   - 提供 2 個貼近生活或學測閱讀測驗風格的英文例句（長度適中，自然融入上述搭配詞或文法），並附上流暢的台灣繁體中文翻譯。
-
-補充規則：
-- 若拼字有誤，corrected_from 填入原輸入字，word 填入正確單字；若無誤則 corrected_from 為 null。
-- 若輸入變化形（如 went、studies），lemma 填入原型。
-
-必須嚴格回傳以下 JSON 格式（不可多出 Markdown 標記或額外文字）：
+規則：
+1. 若使用者輸入有明顯拼寫錯誤，請自動糾正為最接近的正確單字放在 word 欄位，並在 corrected_from 記錄原本錯誤拼法；若無拼寫錯誤，corrected_from 填 null。
+2. lemma 填寫單字原型（若是片語則填原片語）。
+3. phonetic_kk 填寫標準 KK 音標（例如 /əˈdɪktɪd/）。
+4. definitions 列出 1～3 個學測最常考詞性與台灣繁體中文精準釋義。
+5. collocations 提供 2～4 個學測寫作與克漏字高頻搭配詞。
+6. synonyms 提供 2～3 個 CEEC Level 3–5 作文替換同意字，nuance 用繁體中文簡述語意或用法差異。
+7. antonyms 提供 1～2 個常見反義字（若無明顯反義字可回傳空陣列 []）。
+8. grammar_usage 提供 1～2 條學測常考文法陷阱、介系詞搭配或特殊句型。
+9. examples 提供 2 句貼近台灣學測閱讀測驗難度的自然英文例句與繁體中文翻譯。
+10. 嚴格回傳合法 JSON，結構如下：
 {
-  "word": "單字",
+  "word": "正確英文單字",
   "lemma": "單字原型",
   "corrected_from": null,
-  "phonetic_kk": "[KK音標]",
-  "word_forms": "動詞三態 / 複數 / 衍生詞性說明",
+  "phonetic_kk": "/.../",
+  "word_forms": "名詞：... / 形容詞：... / 副詞：...",
   "definitions": [
-    {
-      "pos": "詞性縮寫",
-      "meaning_zh": "高中常考核心中文釋義"
-    }
+    { "pos": "adj.", "meaning_zh": "繁體中文常考釋義" }
   ],
   "collocations": [
-    {
-      "phrase": "英文搭配詞",
-      "meaning_zh": "簡短中文翻譯"
-    }
+    { "phrase": "be addicted to + N/V-ing", "meaning_zh": "對……上癮" }
   ],
   "synonyms": [
-    {
-      "word": "Level 3-5 替換字",
-      "nuance": "一句話說明語氣或用法差異"
-    }
+    { "word": "obsessed", "nuance": "語氣較強，指著迷到無法自拔" }
   ],
   "antonyms": [
-    {
-      "word": "反義字",
-      "meaning_zh": "簡短中文"
-    }
+    { "word": "indifferent", "meaning_zh": "漠不關心的" }
   ],
   "grammar_usage": [
-    "文法規則或易混淆字辨析說明 1",
-    "文法規則或易混淆字辨析說明 2"
+    "be addicted to 中的 to 為介系詞，後方須接名詞或動名詞（V-ing）。"
   ],
   "examples": [
     {
-      "en": "學測級英文例句 1",
-      "zh": "自然繁體中文翻譯 1"
-    },
-    {
-      "en": "學測級英文例句 2",
-      "zh": "自然繁體中文翻譯 2"
+      "en": "英文例句",
+      "zh": "繁體中文翻譯"
     }
   ]
 }`;
 
-export async function POST(request: Request) {
-  try {
-    const { word } = await request.json();
-    const cleanWord = typeof word === 'string' ? word.trim() : '';
-
-    if (!cleanWord) {
-      return NextResponse.json({ error: '請輸入要查詢的單字' }, { status: 400 });
-    }
-
-    const response = await fetch(`${process.env.AI_BASE_URL}/chat/completions`, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${process.env.AI_API_KEY}`,
-      },
-      body: JSON.stringify({
-        model: process.env.AI_MODEL,
-        response_format: { type: 'json_object' },
-        temperature: 0.3,
-        messages: [
-          { role: 'system', content: SYSTEM_PROMPT },
-          { role: 'user', content: `請依照學測辭典規格解析英文單字：${cleanWord}` },
-        ],
-      }),
+    const parsed = await callAiForJson({
+      temperature: 0.35,
+      timeoutMs: 8000,
+      messages: [
+        {
+          role: 'system',
+          content:
+            '你是專精於台灣大學學測（GSAT）與大考中心 7000 單字教學的英語辭典編纂專家，只輸出合法 JSON。',
+        },
+        { role: 'user', content: prompt },
+      ],
     });
-
-    if (!response.ok) {
-      const errText = await response.text();
-      return NextResponse.json({ error: `AI 服務錯誤: ${errText}` }, { status: 502 });
-    }
-
-    const data = await response.json();
-    const content = data.choices?.[0]?.message?.content;
-    const parsed = JSON.parse(content);
 
     return NextResponse.json(parsed);
   } catch (error) {
-    console.error('Lookup error:', error);
-    return NextResponse.json({ error: '查詢失敗，請稍後再試' }, { status: 500 });
+    console.error('Lookup API error:', error);
+    const message =
+      error instanceof Error ? error.message : '單字查詢失敗，請稍後再試';
+    return NextResponse.json({ error: message }, { status: 503 });
   }
 }
