@@ -2,9 +2,18 @@ import { NextResponse } from 'next/server';
 
 export async function POST(request: Request) {
   try {
-    const { levelGroup, excludeWords = [] } = (await request.json()) as {
+    const {
+      levelGroup,
+      excludeWords = [],
+      randomLetters = [],
+      randomTheme = '',
+      randomSeed,
+    } = (await request.json()) as {
       levelGroup?: string;
       excludeWords?: string[];
+      randomLetters?: string[];
+      randomTheme?: string;
+      randomSeed?: number;
     };
 
     const targetLevel = levelGroup || '4';
@@ -15,6 +24,20 @@ export async function POST(request: Request) {
 
     const excludeListText =
       excludeWords.length > 0 ? excludeWords.slice(-80).join(', ') : '無';
+
+    const randomParts: string[] = [];
+    if (randomLetters.length > 0) {
+      randomParts.push(
+        `優先挑選以英文字母「${randomLetters.join('、')}」開頭的單字（可平均分配在這些字母中）`
+      );
+    }
+    if (randomTheme) {
+      randomParts.push(`優先挑選常見於「${randomTheme}」學測閱讀測驗或克漏字文章中的核心字彙`);
+    }
+    const randomInstruction =
+      randomParts.length > 0
+        ? `\n5. 本次隨機抽樣條件（隨機種子 #${randomSeed ?? 1}）：${randomParts.join('；')}，避免每次都只挑參考書最常見的入門範例字。`
+        : '';
 
     const prompt = `請從「${levelInstruction}」中，精選 10 個歷屆大學學測最常考、或最適合台灣高中生提升閱讀與寫作能力的英文單字（原型）。
 
@@ -33,7 +56,7 @@ export async function POST(request: Request) {
       "tag": "學測高頻"
     }
   ]
-}`;
+}${randomInstruction}`;
 
     const response = await fetch(`${process.env.AI_BASE_URL}/chat/completions`, {
       method: 'POST',
@@ -44,7 +67,7 @@ export async function POST(request: Request) {
       body: JSON.stringify({
         model: process.env.AI_MODEL,
         response_format: { type: 'json_object' },
-        temperature: 0.5,
+        temperature: 0.75,
         messages: [
           {
             role: 'system',
