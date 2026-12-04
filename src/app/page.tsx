@@ -9,6 +9,12 @@ import {
   type GsatWordItem,
 } from '@/data/gsat7000';
 import {
+  INITIAL_CONFUSABLE_GROUPS,
+  type ConfusableCategory,
+  type ConfusableGroup,
+  type ConfusableQuizQuestion,
+} from '@/data/confusables';
+import {
   Search,
   Volume2,
   BookmarkPlus,
@@ -45,6 +51,7 @@ import {
   Camera,
   Loader2,
   Award,
+  Scale,
 } from 'lucide-react';
 
 interface Definition {
@@ -121,6 +128,11 @@ interface OcrResultData {
   extracted_words: OcrExtractedWord[];
 }
 
+interface ConfusableDrillItem extends ConfusableQuizQuestion {
+  groupTitle: string;
+  category: ConfusableCategory;
+}
+
 interface BeforeInstallPromptEvent extends Event {
   prompt: () => Promise<void>;
   userChoice: Promise<{ outcome: 'accepted' | 'dismissed' }>;
@@ -131,6 +143,7 @@ const DECK_KEY = 'ai_dict_deck_v1';
 const HISTORY_KEY = 'ai_dict_history_v1';
 const STORIES_KEY = 'ai_dict_stories_v1';
 const EXTRA_7000_KEY = 'ai_dict_7000_extra_v1';
+const EXTRA_CONFUSABLES_KEY = 'ai_dict_confusables_extra_v1';
 const scheduler = fsrs();
 
 const STORY_TOPICS = [
@@ -236,7 +249,7 @@ function formatPosForSpeech(pos: string): string {
 }
 
 export default function DictionaryApp() {
-  const [tab, setTab] = useState<'dict' | 'vocab7000' | 'review' | 'story' | 'deck'>('dict');
+  const [tab, setTab] = useState<'dict' | 'vocab7000' | 'confusable' | 'review' | 'story' | 'deck'>('dict');
   const [query, setQuery] = useState('');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
@@ -251,6 +264,15 @@ export default function DictionaryApp() {
   const [extra7000Words, setExtra7000Words] = useState<GsatWordItem[]>([]);
   const [loadingMore7000, setLoadingMore7000] = useState(false);
   const [hideCollected7000, setHideCollected7000] = useState(false);
+
+  // 易混淆字與動詞片語特訓狀態
+  const [confusableSubTab, setConfusableSubTab] = useState<'cards' | 'quiz'>('cards');
+  const [confusableFilter, setConfusableFilter] = useState<'all' | ConfusableCategory>('all');
+  const [extraConfusables, setExtraConfusables] = useState<ConfusableGroup[]>([]);
+  const [loadingMoreConfusable, setLoadingMoreConfusable] = useState(false);
+  const [drillQuestions, setDrillQuestions] = useState<ConfusableDrillItem[]>([]);
+  const [drillAnswers, setDrillAnswers] = useState<Record<number, string>>({});
+  const [drillSubmitted, setDrillSubmitted] = useState(false);
 
   // 考卷拍照 OCR 狀態
   const [ocrLoading, setOcrLoading] = useState(false);
@@ -356,10 +378,12 @@ export default function DictionaryApp() {
       const savedHistory = localStorage.getItem(HISTORY_KEY);
       const savedStoriesRaw = localStorage.getItem(STORIES_KEY);
       const savedExtra7000 = localStorage.getItem(EXTRA_7000_KEY);
+      const savedExtraConfusables = localStorage.getItem(EXTRA_CONFUSABLES_KEY);
 
       if (savedCache) setCache(JSON.parse(savedCache));
       if (savedHistory) setHistory(JSON.parse(savedHistory));
       if (savedExtra7000) setExtra7000Words(JSON.parse(savedExtra7000));
+      if (savedExtraConfusables) setExtraConfusables(JSON.parse(savedExtraConfusables));
       if (savedStoriesRaw) {
         const parsedStories: GeneratedStory[] = JSON.parse(savedStoriesRaw);
         setSavedStories(parsedStories);
@@ -693,6 +717,160 @@ export default function DictionaryApp() {
       setLoadingMore7000(false);
     }
   };
+
+  // ==================== 易混淆字與動詞片語辨析邏輯 ====================
+  const allConfusableGroups = useMemo(() => {
+    return [...extraConfusables, ...INITIAL_CONFUSABLE_GROUPS];
+  }, [extraConfusables]);
+
+  const filteredConfusableGroups = useMemo(() => {
+    if (confusableFilter === 'all') return allConfusableGroups;
+    return allConfusableGroups.filter((g) => g.category === confusableFilter);
+  }, [allConfusableGroups, confusableFilter]);
+
+  const startConfusableDrill = useCallback(
+    (categoryOverride?: 'all' | ConfusableCategory) => {
+      const activeCat = categoryOverride ?? confusableFilter;
+      const sourceGroups =
+        activeCat === 'all'
+          ? allConfusableGroups
+          : allConfusableGroups.filter((g) => g.category === activeCat);
+
+      const pool: ConfusableDrillItem[] = [];
+      sourceGroups.forEach((group) => {
+        group.quizzes.forEach((q) => {
+          pool.push({
+            ...q,
+            groupTitle: group.title,
+            category: group.category,
+          });
+        });
+      });
+
+      const shuffled = [...pool].sort(() => Math.random() - 0.5).slice(0, 5);
+      setDrillQuestions(shuffled);
+      setDrillAnswers({});
+      setDrillSubmitted(false);
+    },
+    [allConfusableGroups, confusableFilter]
+  );
+
+  useEffect(() => {
+    if (tab === 'confusable' && confusableSubTab === 'quiz' && drillQuestions.length === 0) {
+      startConfusableDrill();
+    }
+  }, [tab, confusableSubTab, drillQuestions.length, startConfusableDrill]);
+
+  const handleSaveConfusableItems = (
+    itemsToSave: {
+      word: string;
+      pos?: string;
+      meaning_zh: string;
+      example_en?: string;
+      example_zh?: string;
+    }[]
+  ) => {
+    const updatedDeck = { ...deck };
+    const wordsToEnrich: string[] = [];
+    let addedCount = 0;
+
+    itemsToSave.forEach((item) => {
+      const cleanWord = item.word.trim();
+      const key = cleanWord.toLowerCase();
+      if (updatedDeck[key]) return;
+
+      updatedDeck[key] = {
+        entry: cache[key] || {
+          word: cleanWord,
+          lemma: cleanWord,
+          corrected_from: null,
+          definitions: [{ pos: item.pos || 'v.', meaning_zh: item.meaning_zh }],
+          examples: item.example_en
+            ? [{ en: item.example_en, zh: item.example_zh || '' }]
+            : [],
+        },
+        fsrsCard: createEmptyCard(new Date()),
+      };
+      addedCount++;
+      if (!cache[key]) wordsToEnrich.push(cleanWord);
+    });
+
+    if (addedCount === 0) {
+      triggerToast('這些單字都已經在單字本裡了！');
+      return;
+    }
+
+    setDeck(updatedDeck);
+    localStorage.setItem(DECK_KEY, JSON.stringify(updatedDeck));
+    triggerToast(`已收錄 ${addedCount} 個易混淆字彙至單字本！`);
+
+    if (wordsToEnrich.length > 0) {
+      void enrichWordsInBackground(wordsToEnrich);
+    }
+  };
+
+  const handleGenerateMoreConfusable = async () => {
+    setLoadingMoreConfusable(true);
+    try {
+      const targetCategory: ConfusableCategory =
+        confusableFilter === 'phrasal' ? 'phrasal' : 'spelling';
+      const excludeTitles = allConfusableGroups.map((g) => g.title);
+
+      const res = await fetch('/api/confusable', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          category: targetCategory,
+          excludeTitles,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || '生成失敗');
+
+      if (!data?.title || !Array.isArray(data.items) || data.items.length === 0) {
+        throw new Error('回傳格式異常，請再試一次');
+      }
+
+      const newGroup: ConfusableGroup = {
+        id: `ai-${Date.now()}`,
+        category: data.category === 'phrasal' ? 'phrasal' : 'spelling',
+        title: String(data.title),
+        tip_zh: String(data.tip_zh || ''),
+        items: data.items,
+        quizzes: Array.isArray(data.quizzes) ? data.quizzes : [],
+      };
+
+      const nextExtra = [newGroup, ...extraConfusables];
+      setExtraConfusables(nextExtra);
+      localStorage.setItem(EXTRA_CONFUSABLES_KEY, JSON.stringify(nextExtra));
+      triggerToast(`已新增易混淆題組「${newGroup.title}」！`);
+    } catch (err) {
+      triggerToast(err instanceof Error ? err.message : '生成失敗');
+    } finally {
+      setLoadingMoreConfusable(false);
+    }
+  };
+
+  const drillScoreSummary = useMemo(() => {
+    if (!drillSubmitted || drillQuestions.length === 0) return null;
+    let correct = 0;
+    const missedWords: string[] = [];
+
+    drillQuestions.forEach((q, idx) => {
+      const userAns = drillAnswers[idx];
+      if (userAns && userAns.toLowerCase() === q.answer.toLowerCase()) {
+        correct++;
+      } else {
+        missedWords.push(q.answer);
+      }
+    });
+
+    return {
+      total: drillQuestions.length,
+      correct,
+      missedWords: Array.from(new Set(missedWords)),
+    };
+  }, [drillSubmitted, drillQuestions, drillAnswers]);
 
   // ==================== 考卷拍照 OCR 處理流程 ====================
   const handleOcrFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -1274,7 +1452,7 @@ export default function DictionaryApp() {
     <main className="min-h-screen bg-[#F2F6FA] text-slate-800 pb-24 selection:bg-sky-200 selection:text-sky-950">
       {/* 柔霧藍毛玻璃頂部導覽列 */}
       <header className="bg-[#F2F6FA]/85 backdrop-blur-xl border-b border-sky-200/70 sticky top-0 z-20">
-        <div className="max-w-2xl mx-auto px-3 sm:px-4 py-3 flex items-center justify-between gap-1.5">
+        <div className="max-w-3xl mx-auto px-2.5 sm:px-4 py-3 flex items-center justify-between gap-1.5">
           <div
             onClick={() => {
               stopCommutePlayer();
@@ -1282,14 +1460,14 @@ export default function DictionaryApp() {
             }}
             className="flex items-center gap-2 cursor-pointer select-none group shrink-0"
           >
-            <div className="w-8 h-8 sm:w-9 sm:h-9 rounded-xl bg-gradient-to-br from-sky-500 to-blue-600 text-white flex items-center justify-center shadow-sm shadow-sky-600/20 group-hover:scale-105 transition-transform">
-              <GraduationCap className="w-4 h-4 sm:w-5 sm:h-5" />
+            <div className="w-8 h-8 rounded-xl bg-gradient-to-br from-sky-500 to-blue-600 text-white flex items-center justify-center shadow-sm shadow-sky-600/20 group-hover:scale-105 transition-transform">
+              <GraduationCap className="w-4 h-4" />
             </div>
-            <div className="hidden md:block">
-              <h1 className="font-bold text-base text-slate-900 tracking-tight leading-none">
+            <div className="hidden lg:block">
+              <h1 className="font-bold text-sm text-slate-900 tracking-tight leading-none">
                 學測 AI 辭典
               </h1>
-              <p className="text-[11px] text-sky-600/80 mt-0.5 font-medium">
+              <p className="text-[10px] text-sky-600/80 mt-0.5 font-medium">
                 GSAT Smart Learning
               </p>
             </div>
@@ -1301,13 +1479,13 @@ export default function DictionaryApp() {
                 stopCommutePlayer();
                 setTab('dict');
               }}
-              className={`flex items-center gap-1 px-2 sm:px-2.5 py-1.5 rounded-xl text-xs sm:text-sm font-medium transition-all shrink-0 ${
+              className={`flex items-center gap-1 px-2 sm:px-2.5 py-1.5 rounded-xl text-xs font-medium transition-all shrink-0 ${
                 tab === 'dict'
                   ? 'bg-white text-sky-700 shadow-xs'
                   : 'text-slate-600 hover:text-sky-800'
               }`}
             >
-              <BookOpen className="w-4 h-4" /> 查字典
+              <BookOpen className="w-3.5 h-3.5" /> 查字典
             </button>
 
             <button
@@ -1315,13 +1493,27 @@ export default function DictionaryApp() {
                 stopCommutePlayer();
                 setTab('vocab7000');
               }}
-              className={`flex items-center gap-1 px-2 sm:px-2.5 py-1.5 rounded-xl text-xs sm:text-sm font-medium transition-all shrink-0 ${
+              className={`flex items-center gap-1 px-2 sm:px-2.5 py-1.5 rounded-xl text-xs font-medium transition-all shrink-0 ${
                 tab === 'vocab7000'
                   ? 'bg-white text-sky-700 shadow-xs'
                   : 'text-slate-600 hover:text-sky-800'
               }`}
             >
-              <Award className="w-4 h-4" /> 7000字庫
+              <Award className="w-3.5 h-3.5" /> 7000字
+            </button>
+
+            <button
+              onClick={() => {
+                stopCommutePlayer();
+                setTab('confusable');
+              }}
+              className={`flex items-center gap-1 px-2 sm:px-2.5 py-1.5 rounded-xl text-xs font-medium transition-all shrink-0 ${
+                tab === 'confusable'
+                  ? 'bg-white text-sky-700 shadow-xs'
+                  : 'text-slate-600 hover:text-sky-800'
+              }`}
+            >
+              <Scale className="w-3.5 h-3.5" /> 易混淆
             </button>
 
             <button
@@ -1330,15 +1522,15 @@ export default function DictionaryApp() {
                 setTab('review');
                 resetCardInteractionState();
               }}
-              className={`flex items-center gap-1 px-2 sm:px-2.5 py-1.5 rounded-xl text-xs sm:text-sm font-medium transition-all shrink-0 ${
+              className={`flex items-center gap-1 px-2 sm:px-2.5 py-1.5 rounded-xl text-xs font-medium transition-all shrink-0 ${
                 tab === 'review'
                   ? 'bg-white text-sky-700 shadow-xs'
                   : 'text-slate-600 hover:text-sky-800'
               }`}
             >
-              <Brain className="w-4 h-4" /> 背單字
+              <Brain className="w-3.5 h-3.5" /> 背單字
               {dueCards.length > 0 && (
-                <span className="px-1.5 py-0.2 text-[11px] font-bold rounded-full bg-rose-500 text-white">
+                <span className="px-1.5 py-0.2 text-[10px] font-bold rounded-full bg-rose-500 text-white">
                   {dueCards.length}
                 </span>
               )}
@@ -1349,26 +1541,26 @@ export default function DictionaryApp() {
                 stopCommutePlayer();
                 setTab('story');
               }}
-              className={`flex items-center gap-1 px-2 sm:px-2.5 py-1.5 rounded-xl text-xs sm:text-sm font-medium transition-all shrink-0 ${
+              className={`flex items-center gap-1 px-2 sm:px-2.5 py-1.5 rounded-xl text-xs font-medium transition-all shrink-0 ${
                 tab === 'story'
                   ? 'bg-white text-sky-700 shadow-xs'
                   : 'text-slate-600 hover:text-sky-800'
               }`}
             >
-              <FileText className="w-4 h-4" /> AI 短文
+              <FileText className="w-3.5 h-3.5" /> AI短文
             </button>
 
             <button
               onClick={() => setTab('deck')}
-              className={`flex items-center gap-1 px-2 sm:px-2.5 py-1.5 rounded-xl text-xs sm:text-sm font-medium transition-all shrink-0 ${
+              className={`flex items-center gap-1 px-2 sm:px-2.5 py-1.5 rounded-xl text-xs font-medium transition-all shrink-0 ${
                 tab === 'deck'
                   ? 'bg-white text-sky-700 shadow-xs'
                   : 'text-slate-600 hover:text-sky-800'
               }`}
             >
-              <Library className="w-4 h-4" /> 單字本
+              <Library className="w-3.5 h-3.5" /> 單字本
               {totalDeckCount > 0 && (
-                <span className="text-[11px] text-sky-600/80 font-normal hidden sm:inline">
+                <span className="text-[10px] text-sky-600/80 font-normal hidden sm:inline">
                   ({totalDeckCount})
                 </span>
               )}
@@ -1989,7 +2181,7 @@ export default function DictionaryApp() {
                     輸入單字查詢，或拍下考卷批量抓字
                   </p>
                   <p className="text-xs text-slate-400">
-                    不知道背什麼字？也可以切換上方「7000字庫」按級別系統化收錄！
+                    涵蓋 KK 音標、搭配詞、Level 3–5 替換字、文法陷阱與閱讀例句
                   </p>
                 </div>
                 <div className="flex flex-wrap justify-center gap-2 pt-1">
@@ -2011,7 +2203,6 @@ export default function DictionaryApp() {
         {/* ==================== 分頁二：大考中心 7000 單字分級推薦 ==================== */}
         {tab === 'vocab7000' && (
           <div className="space-y-4">
-            {/* Level 1-6 分級切換列 */}
             <div className="flex gap-1.5 overflow-x-auto pb-1">
               {CEEC_LEVEL_GROUPS.map((group) => {
                 const isSelected = selectedLevelGroup === group.id;
@@ -2044,23 +2235,19 @@ export default function DictionaryApp() {
               })}
             </div>
 
-            {/* 級別學習策略卡片 */}
             <div className="bg-white rounded-3xl border border-sky-100 shadow-[0_8px_30px_rgba(14,116,144,0.05)] p-5 sm:p-6 space-y-4">
-              <div className="flex flex-wrap items-start justify-between gap-2">
-                <div>
-                  <div className="flex items-center gap-2 flex-wrap">
-                    <h2 className="text-lg font-bold text-slate-900">{activeLevelMeta.label}</h2>
-                    <span className="px-2.5 py-0.5 rounded-full bg-sky-50 text-sky-700 border border-sky-200/80 text-xs font-semibold">
-                      {activeLevelMeta.targetBadge}
-                    </span>
-                  </div>
-                  <p className="text-xs sm:text-sm text-slate-500 mt-1.5 leading-relaxed">
-                    {activeLevelMeta.description}
-                  </p>
+              <div>
+                <div className="flex items-center gap-2 flex-wrap">
+                  <h2 className="text-lg font-bold text-slate-900">{activeLevelMeta.label}</h2>
+                  <span className="px-2.5 py-0.5 rounded-full bg-sky-50 text-sky-700 border border-sky-200/80 text-xs font-semibold">
+                    {activeLevelMeta.targetBadge}
+                  </span>
                 </div>
+                <p className="text-xs sm:text-sm text-slate-500 mt-1.5 leading-relaxed">
+                  {activeLevelMeta.description}
+                </p>
               </div>
 
-              {/* 進度條與工具按鈕 */}
               <div className="space-y-3 pt-1 border-t border-sky-50">
                 <div className="flex items-center justify-between text-xs">
                   <span className="text-slate-500">
@@ -2127,7 +2314,6 @@ export default function DictionaryApp() {
               </div>
             </div>
 
-            {/* 單字列表 */}
             {currentLevelWords.length === 0 ? (
               <div className="bg-white rounded-3xl border border-sky-100 p-10 text-center space-y-3">
                 <p className="text-sm font-semibold text-slate-700">
@@ -2233,7 +2419,413 @@ export default function DictionaryApp() {
           </div>
         )}
 
-        {/* ==================== 分頁三：背單字 ==================== */}
+        {/* ==================== 分頁三：學測高頻易混淆字＆動詞片語辨析特訓 ==================== */}
+        {tab === 'confusable' && (
+          <div className="space-y-4">
+            {/* 頂部功能切換與篩選列 */}
+            <div className="bg-white rounded-3xl border border-sky-100 shadow-[0_8px_30px_rgba(14,116,144,0.05)] p-5 space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h2 className="text-base sm:text-lg font-bold text-slate-900 flex items-center gap-2">
+                    <Scale className="w-5 h-5 text-sky-600" />
+                    易混淆字＆動詞片語辨析特訓
+                  </h2>
+                  <p className="text-xs text-slate-500 mt-0.5">
+                    攻克學測詞彙題與克漏字最愛考的形近字與家族片語陷阱
+                  </p>
+                </div>
+
+                <div className="flex bg-sky-50 p-1 rounded-xl border border-sky-100">
+                  <button
+                    type="button"
+                    onClick={() => setConfusableSubTab('cards')}
+                    className={`px-3 py-1.5 rounded-lg text-xs font-medium transition ${
+                      confusableSubTab === 'cards'
+                        ? 'bg-white text-sky-700 shadow-2xs'
+                        : 'text-slate-600 hover:text-sky-800'
+                    }`}
+                  >
+                    辨析對照卡
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setConfusableSubTab('quiz');
+                      if (drillQuestions.length === 0) startConfusableDrill();
+                    }}
+                    className={`px-3 py-1.5 rounded-lg text-xs font-medium transition ${
+                      confusableSubTab === 'quiz'
+                        ? 'bg-white text-sky-700 shadow-2xs'
+                        : 'text-slate-600 hover:text-sky-800'
+                    }`}
+                  >
+                    5 題快問快答
+                  </button>
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-sky-50">
+                <div className="flex gap-1.5">
+                  {[
+                    { id: 'all', label: '全部題組' },
+                    { id: 'spelling', label: '形近易混淆字' },
+                    { id: 'phrasal', label: '高頻動詞片語' },
+                  ].map((cat) => (
+                    <button
+                      key={cat.id}
+                      type="button"
+                      onClick={() => {
+                        const nextCat = cat.id as 'all' | ConfusableCategory;
+                        setConfusableFilter(nextCat);
+                        if (confusableSubTab === 'quiz') {
+                          startConfusableDrill(nextCat);
+                        }
+                      }}
+                      className={`px-3 py-1.5 rounded-xl text-xs font-medium border transition ${
+                        confusableFilter === cat.id
+                          ? 'bg-sky-600 text-white border-sky-600'
+                          : 'bg-[#F7FAFC] text-slate-600 border-sky-100 hover:border-sky-300'
+                      }`}
+                    >
+                      {cat.label}
+                    </button>
+                  ))}
+                </div>
+
+                {confusableSubTab === 'cards' ? (
+                  <button
+                    type="button"
+                    disabled={loadingMoreConfusable}
+                    onClick={handleGenerateMoreConfusable}
+                    className="px-3.5 py-1.5 rounded-xl bg-sky-50 text-sky-700 border border-sky-200/90 hover:bg-sky-100 text-xs font-medium inline-flex items-center gap-1.5 disabled:opacity-50 transition"
+                  >
+                    {loadingMoreConfusable ? (
+                      <>
+                        <Loader2 className="w-3.5 h-3.5 animate-spin" /> AI 出題中...
+                      </>
+                    ) : (
+                      <>
+                        <Sparkles className="w-3.5 h-3.5" /> AI 再出一組
+                      </>
+                    )}
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => startConfusableDrill()}
+                    className="px-3.5 py-1.5 rounded-xl bg-sky-50 text-sky-700 border border-sky-200/90 hover:bg-sky-100 text-xs font-medium inline-flex items-center gap-1.5 transition"
+                  >
+                    <RefreshCw className="w-3.5 h-3.5" /> 換 5 題新題目
+                  </button>
+                )}
+              </div>
+            </div>
+
+            {/* 子分頁 A：辨析對照卡 */}
+            {confusableSubTab === 'cards' && (
+              <div className="space-y-4">
+                {filteredConfusableGroups.map((group) => {
+                  const allInDeck = group.items.every((it) =>
+                    Boolean(deck[it.word.trim().toLowerCase()])
+                  );
+
+                  return (
+                    <article
+                      key={group.id}
+                      className="bg-white rounded-3xl border border-sky-100 shadow-[0_8px_30px_rgba(14,116,144,0.04)] overflow-hidden"
+                    >
+                      <div className="p-5 bg-gradient-to-r from-sky-50/90 to-white border-b border-sky-100 space-y-2.5">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div className="flex items-center gap-2 flex-wrap">
+                            <span
+                              className={`px-2.5 py-0.5 rounded-full text-[11px] font-semibold ${
+                                group.category === 'phrasal'
+                                  ? 'bg-indigo-50 text-indigo-700 border border-indigo-200/70'
+                                  : 'bg-sky-100/80 text-sky-800'
+                              }`}
+                            >
+                              {group.category === 'phrasal' ? '動詞片語組' : '形近辨析組'}
+                            </span>
+                            <h3 className="text-lg font-extrabold text-slate-900 tracking-tight">
+                              {group.title}
+                            </h3>
+                          </div>
+
+                          <button
+                            type="button"
+                            onClick={() => handleSaveConfusableItems(group.items)}
+                            className={`px-3 py-1.5 rounded-xl text-xs font-medium inline-flex items-center gap-1 transition ${
+                              allInDeck
+                                ? 'bg-teal-50 text-teal-700 border border-teal-200'
+                                : 'bg-sky-600 text-white hover:bg-sky-700 shadow-2xs'
+                            }`}
+                          >
+                            {allInDeck ? (
+                              <>
+                                <Check className="w-3.5 h-3.5" /> 本組已全收錄
+                              </>
+                            ) : (
+                              <>
+                                <BookmarkPlus className="w-3.5 h-3.5" /> 一鍵收錄本組
+                              </>
+                            )}
+                          </button>
+                        </div>
+
+                        {group.tip_zh && (
+                          <div className="p-3 rounded-2xl bg-amber-50/75 border border-amber-200/70 text-xs text-amber-900 leading-relaxed">
+                            {group.tip_zh}
+                          </div>
+                        )}
+                      </div>
+
+                      <div className="p-5 space-y-3">
+                        {group.items.map((item) => {
+                          const isCollected = Boolean(deck[item.word.trim().toLowerCase()]);
+
+                          return (
+                            <div
+                              key={item.word}
+                              className="p-4 rounded-2xl bg-[#F7FAFC] border border-sky-100 space-y-2"
+                            >
+                              <div className="flex flex-wrap items-center justify-between gap-2">
+                                <div className="flex items-center gap-2 flex-wrap">
+                                  <button
+                                    type="button"
+                                    onClick={() => executeLookup(item.word)}
+                                    className="font-extrabold text-base text-slate-900 hover:text-sky-700 inline-flex items-center gap-0.5"
+                                  >
+                                    {item.word}
+                                    <ArrowUpRight className="w-3.5 h-3.5 opacity-60" />
+                                  </button>
+                                  <span className="px-1.5 py-0.5 text-[11px] font-bold bg-sky-600 text-white rounded">
+                                    {item.pos}
+                                  </span>
+                                  <span className="font-semibold text-sm text-slate-800">
+                                    {item.meaning_zh}
+                                  </span>
+                                </div>
+
+                                <div className="flex items-center gap-1.5">
+                                  <button
+                                    type="button"
+                                    onClick={() => speak(item.word)}
+                                    className="p-1.5 text-slate-400 hover:text-sky-600 rounded-lg hover:bg-white"
+                                    title="發音"
+                                  >
+                                    <Volume2 className="w-4 h-4" />
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => handleSaveConfusableItems([item])}
+                                    className={`px-2.5 py-1 rounded-lg text-xs font-medium inline-flex items-center gap-1 transition ${
+                                      isCollected
+                                        ? 'bg-teal-100/80 text-teal-800'
+                                        : 'bg-white border border-sky-200 text-sky-700 hover:bg-sky-50'
+                                    }`}
+                                  >
+                                    {isCollected ? (
+                                      <>
+                                        <Check className="w-3 h-3" /> 已收
+                                      </>
+                                    ) : (
+                                      <>
+                                        <Plus className="w-3 h-3" /> 收錄
+                                      </>
+                                    )}
+                                  </button>
+                                </div>
+                              </div>
+
+                              {item.collocation && (
+                                <p className="text-xs text-sky-800 bg-sky-100/60 px-2.5 py-1 rounded-lg inline-block font-medium">
+                                  常考搭配：{item.collocation}
+                                </p>
+                              )}
+
+                              <div className="text-xs sm:text-sm text-slate-700 pt-0.5 space-y-0.5">
+                                <p className="flex items-start justify-between gap-2">
+                                  <span>{item.example_en}</span>
+                                  <button
+                                    type="button"
+                                    onClick={() => speak(item.example_en)}
+                                    className="text-slate-400 hover:text-sky-600 shrink-0 mt-0.5"
+                                    title="朗讀例句"
+                                  >
+                                    <Volume2 className="w-3.5 h-3.5" />
+                                  </button>
+                                </p>
+                                <p className="text-xs text-slate-500">{item.example_zh}</p>
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </article>
+                  );
+                })}
+              </div>
+            )}
+
+            {/* 子分頁 B：5 題快問快答實戰特訓 */}
+            {confusableSubTab === 'quiz' && (
+              <div className="bg-white rounded-3xl border border-sky-100 shadow-[0_8px_30px_rgba(14,116,144,0.05)] p-5 sm:p-6 space-y-5">
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-bold text-sky-700">
+                    學測仿真辨析測驗（共 {drillQuestions.length} 題）
+                  </span>
+                  {!drillSubmitted && (
+                    <span className="text-xs text-slate-400">
+                      已作答 {Object.keys(drillAnswers).length} / {drillQuestions.length}
+                    </span>
+                  )}
+                </div>
+
+                <div className="space-y-4">
+                  {drillQuestions.map((q, qIdx) => {
+                    const chosen = drillAnswers[qIdx];
+                    const isRight =
+                      drillSubmitted && chosen?.toLowerCase() === q.answer.toLowerCase();
+
+                    return (
+                      <div
+                        key={qIdx}
+                        className="p-4 rounded-2xl bg-[#F7FAFC] border border-sky-100 space-y-3"
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-xs font-bold text-sky-700">
+                            第 {qIdx + 1} 題
+                          </span>
+                          {drillSubmitted && (
+                            <span
+                              className={`text-xs font-bold px-2 py-0.5 rounded-full ${
+                                isRight
+                                  ? 'bg-teal-100 text-teal-800'
+                                  : 'bg-rose-100 text-rose-700'
+                              }`}
+                            >
+                              {isRight ? '答對' : `正解：${q.answer}`}
+                            </span>
+                          )}
+                        </div>
+
+                        <p className="text-sm sm:text-base font-medium text-slate-800 leading-relaxed">
+                          {q.sentence}
+                        </p>
+
+                        <div className="grid grid-cols-2 gap-2">
+                          {q.options.map((opt, oIdx) => {
+                            const letter = ['A', 'B', 'C', 'D'][oIdx] || '';
+                            const isSelected = chosen === opt;
+                            const isCorrectOpt = opt.toLowerCase() === q.answer.toLowerCase();
+
+                            let btnClass =
+                              'bg-white border-sky-100 text-slate-700 hover:border-sky-300';
+                            if (!drillSubmitted && isSelected) {
+                              btnClass =
+                                'bg-sky-600 border-sky-600 text-white font-semibold shadow-2xs';
+                            } else if (drillSubmitted) {
+                              if (isCorrectOpt) {
+                                btnClass =
+                                  'bg-teal-50 border-teal-400 text-teal-800 font-bold';
+                              } else if (isSelected && !isCorrectOpt) {
+                                btnClass =
+                                  'bg-rose-50 border-rose-400 text-rose-700 line-through';
+                              } else {
+                                btnClass = 'bg-white/60 border-slate-100 text-slate-400';
+                              }
+                            }
+
+                            return (
+                              <button
+                                key={oIdx}
+                                type="button"
+                                disabled={drillSubmitted}
+                                onClick={() =>
+                                  setDrillAnswers((prev) => ({ ...prev, [qIdx]: opt }))
+                                }
+                                className={`px-3 py-2 rounded-xl border text-xs sm:text-sm text-left transition ${btnClass}`}
+                              >
+                                <span className="opacity-65 mr-1.5">({letter})</span>
+                                {opt}
+                              </button>
+                            );
+                          })}
+                        </div>
+
+                        {drillSubmitted && (
+                          <div className="p-3 rounded-xl bg-white border border-sky-100 text-xs text-slate-600 leading-relaxed space-y-1">
+                            <p className="text-[11px] text-sky-600 font-semibold">
+                              考點題組：{q.groupTitle}
+                            </p>
+                            <p>
+                              <strong className="text-slate-800">解析：</strong>
+                              {q.explanation_zh}
+                            </p>
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+
+                {!drillSubmitted ? (
+                  <button
+                    type="button"
+                    disabled={Object.keys(drillAnswers).length === 0}
+                    onClick={() => setDrillSubmitted(true)}
+                    className="w-full py-3.5 bg-gradient-to-r from-sky-500 to-blue-600 text-white font-medium rounded-2xl hover:opacity-95 disabled:opacity-40 shadow-sm transition"
+                  >
+                    送出對答案
+                  </button>
+                ) : (
+                  drillScoreSummary && (
+                    <div className="p-4 rounded-2xl bg-sky-50/90 border border-sky-200 flex flex-wrap items-center justify-between gap-3">
+                      <div className="text-sm">
+                        <p className="font-bold text-slate-900">
+                          特訓成績：答對 {drillScoreSummary.correct} / {drillScoreSummary.total} 題
+                        </p>
+                        <p className="text-xs text-slate-500 mt-0.5">
+                          {drillScoreSummary.missedWords.length === 0
+                            ? '觀念非常清晰，全部答對！'
+                            : `建議加強單字：${drillScoreSummary.missedWords.join(', ')}`}
+                        </p>
+                      </div>
+
+                      <div className="flex gap-2">
+                        {drillScoreSummary.missedWords.length > 0 && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              handleSaveConfusableItems(
+                                drillScoreSummary.missedWords.map((w) => ({
+                                  word: w,
+                                  meaning_zh: '（易混淆辨析錯題）',
+                                }))
+                              )
+                            }
+                            className="px-3.5 py-2 rounded-xl bg-sky-600 text-white text-xs font-medium hover:bg-sky-700 transition"
+                          >
+                            錯題一鍵收進單字本
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => startConfusableDrill()}
+                          className="px-3.5 py-2 rounded-xl bg-white border border-sky-200 text-sky-700 text-xs font-medium hover:bg-sky-50 transition"
+                        >
+                          再練 5 題
+                        </button>
+                      </div>
+                    </div>
+                  )
+                )}
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* ==================== 分頁四：背單字 ==================== */}
         {tab === 'review' && (
           <div className="space-y-4">
             <div className="bg-white p-4 rounded-2xl border border-sky-100 shadow-[0_4px_20px_rgba(14,116,144,0.03)] space-y-3">
@@ -2586,14 +3178,14 @@ export default function DictionaryApp() {
                 </div>
                 <p className="text-lg font-bold text-slate-800">今日到期單字已全部複習完成！</p>
                 <p className="text-sm text-slate-500">
-                  可以前往「7000字庫」挑新單字，或到「AI 短文」練克漏字閱讀。
+                  可以前往「7000字」或「易混淆」特訓區收錄更多學測必考字彙。
                 </p>
                 <div className="flex justify-center gap-2.5 pt-2">
                   <button
-                    onClick={() => setTab('vocab7000')}
+                    onClick={() => setTab('confusable')}
                     className="px-4 py-2.5 bg-slate-100 text-slate-700 text-sm font-medium rounded-2xl hover:bg-slate-200 transition"
                   >
-                    逛逛 7000 字庫
+                    易混淆字特訓
                   </button>
                   <button
                     onClick={() => setTab('story')}
@@ -2607,7 +3199,7 @@ export default function DictionaryApp() {
           </div>
         )}
 
-        {/* ==================== 分頁四：AI 錯題情境短文與克漏字 ==================== */}
+        {/* ==================== 分頁五：AI 錯題情境短文與克漏字 ==================== */}
         {tab === 'story' && (
           <div className="space-y-5">
             <div className="bg-white rounded-3xl border border-sky-100 shadow-[0_8px_30px_rgba(14,116,144,0.05)] p-5 sm:p-6 space-y-4">
@@ -2651,7 +3243,7 @@ export default function DictionaryApp() {
                 <div className="flex flex-wrap gap-2 min-h-[34px]">
                   {selectedStoryWords.length === 0 ? (
                     <span className="text-xs text-slate-400 py-1">
-                      尚未選擇單字，請點擊「從單字本挑選」或先去「7000字庫」收錄單字。
+                      尚未選擇單字，請點擊「從單字本挑選」或先去收錄單字。
                     </span>
                   ) : (
                     selectedStoryWords.map((w) => (
@@ -2681,7 +3273,7 @@ export default function DictionaryApp() {
                     </p>
                     {totalDeckCount === 0 && history.length === 0 ? (
                       <p className="text-xs text-slate-400">
-                        目前單字本與查詢紀錄皆為空，請先至「查字典」或「7000字庫」新增單字。
+                        目前單字本與查詢紀錄皆為空，請先至「查字典」或「7000字」新增單字。
                       </p>
                     ) : (
                       <div className="flex flex-wrap gap-1.5 max-h-36 overflow-y-auto">
@@ -3065,7 +3657,7 @@ export default function DictionaryApp() {
           </div>
         )}
 
-        {/* ==================== 分頁五：單字本管理 ＋ 通勤自動語音連播 ==================== */}
+        {/* ==================== 分頁六：單字本管理 ＋ 通勤自動語音連播 ==================== */}
         {tab === 'deck' && (
           <div className="space-y-4">
             {totalDeckCount > 0 && (
@@ -3226,7 +3818,7 @@ export default function DictionaryApp() {
             {filteredDeckList.length === 0 ? (
               <div className="bg-white rounded-3xl border border-sky-100 p-12 text-center text-sm text-slate-500">
                 {totalDeckCount === 0
-                  ? '單字本還是空的，可以到「7000字庫」按級別批量收錄單字！'
+                  ? '單字本還是空的，可以到「7000字」或「易混淆」按級別批量收錄單字！'
                   : '沒有符合篩選條件的單字。'}
               </div>
             ) : (
