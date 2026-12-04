@@ -2,6 +2,20 @@ import { NextResponse } from 'next/server';
 import { callAiForJson } from '@/lib/ai';
 
 export const maxDuration = 30;
+// 優先部署在距離台灣最近的東亞節點，降低網路往返延遲
+export const preferredRegion = ['hnd1', 'icn1', 'sin1'];
+
+// 伺服器端記憶體快取（溫啟動實例內重複查詢可直接毫秒級回傳）
+const serverWordCache = new Map<string, Record<string, unknown>>();
+const MAX_SERVER_CACHE_SIZE = 500;
+
+function setServerCache(key: string, value: Record<string, unknown>) {
+  if (serverWordCache.size >= MAX_SERVER_CACHE_SIZE) {
+    const oldestKey = serverWordCache.keys().next().value;
+    if (oldestKey) serverWordCache.delete(oldestKey);
+  }
+  serverWordCache.set(key, value);
+}
 
 export async function POST(request: Request) {
   try {
@@ -12,60 +26,58 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: '請輸入要查詢的英文單字或片語' }, { status: 400 });
     }
 
-    const prompt = `請為準備台灣大學學測（GSAT）的高中生解析英文單字或片語：「${cleanWord}」。
+    const cacheKey = cleanWord.toLowerCase();
+    const cached = serverWordCache.get(cacheKey);
+    if (cached) {
+      return NextResponse.json(cached);
+    }
 
-規則：
-1. 若使用者輸入有明顯拼寫錯誤，請自動糾正為最接近的正確單字放在 word 欄位，並在 corrected_from 記錄原本錯誤拼法；若無拼寫錯誤，corrected_from 填 null。
-2. lemma 填寫單字原型（若是片語則填原片語）。
-3. phonetic_kk 填寫標準 KK 音標（例如 /əˈdɪktɪd/）。
-4. definitions 列出 1～3 個學測最常考詞性與台灣繁體中文精準釋義。
-5. collocations 提供 2～4 個學測寫作與克漏字高頻搭配詞。
-6. synonyms 提供 2～3 個 CEEC Level 3–5 作文替換同意字，nuance 用繁體中文簡述語意或用法差異。
-7. antonyms 提供 1～2 個常見反義字（若無明顯反義字可回傳空陣列 []）。
-8. grammar_usage 提供 1～2 條學測常考文法陷阱、介系詞搭配或特殊句型。
-9. examples 提供 2 句貼近台灣學測閱讀測驗難度的自然英文例句與繁體中文翻譯。
-10. 嚴格回傳合法 JSON，結構如下：
+    // 精簡輸出結構與字數上限，大幅縮短 AI 生成 Token 時間
+    const prompt = `為台灣高中生解析學測單字或片語：「${cleanWord}」。
+要求：精煉直擊考點、不寫廢話，嚴格回傳合法 JSON：
 {
-  "word": "正確英文單字",
+  "word": "正確單字（若有拼錯請自動糾正）",
   "lemma": "單字原型",
   "corrected_from": null,
-  "phonetic_kk": "/.../",
-  "word_forms": "名詞：... / 形容詞：... / 副詞：...",
+  "phonetic_kk": "/標準KK音標/",
+  "word_forms": "簡列詞性變化，如 n. ... / adj. ...",
   "definitions": [
-    { "pos": "adj.", "meaning_zh": "繁體中文常考釋義" }
+    { "pos": "詞性", "meaning_zh": "學測常考繁中釋義（最多2組詞性）" }
   ],
   "collocations": [
-    { "phrase": "be addicted to + N/V-ing", "meaning_zh": "對……上癮" }
+    { "phrase": "高頻搭配詞（2組）", "meaning_zh": "繁中釋義" }
   ],
   "synonyms": [
-    { "word": "obsessed", "nuance": "語氣較強，指著迷到無法自拔" }
+    { "word": "Level 3-5 替換字（2組）", "nuance": "15字內語意差異" }
   ],
   "antonyms": [
-    { "word": "indifferent", "meaning_zh": "漠不關心的" }
+    { "word": "反義字（1組，無則[]）", "meaning_zh": "繁中釋義" }
   ],
   "grammar_usage": [
-    "be addicted to 中的 to 為介系詞，後方須接名詞或動名詞（V-ing）。"
+    "1條最核心學測文法或介系詞考點（35字內）"
   ],
   "examples": [
-    {
-      "en": "英文例句",
-      "zh": "繁體中文翻譯"
-    }
+    { "en": "1句自然學測級英文例句（20字內）", "zh": "精準繁中翻譯" }
   ]
 }`;
 
-    const parsed = await callAiForJson({
-      temperature: 0.35,
-      timeoutMs: 8000,
+    const parsed = await callAiForJson<Record<string, unknown>>({
+      temperature: 0.3,
+      maxRetries: 1,
+      timeoutMs: 7500,
       messages: [
         {
           role: 'system',
-          content:
-            '你是專精於台灣大學學測（GSAT）與大考中心 7000 單字教學的英語辭典編纂專家，只輸出合法 JSON。',
+          content: '台灣學測英語辭典專家。只輸出精煉合法 JSON，勿加任何解釋文字。',
         },
         { role: 'user', content: prompt },
       ],
     });
+
+    if (parsed && typeof parsed.word === 'string') {
+      setServerCache(cacheKey, parsed);
+      setServerCache(parsed.word.toLowerCase(), parsed);
+    }
 
     return NextResponse.json(parsed);
   } catch (error) {
