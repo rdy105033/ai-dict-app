@@ -1733,8 +1733,8 @@ export default function DictionaryApp() {
   }, [tab, reviewMode, flipped, activeReview]);
 
   const nextIntervals = useMemo(() => {
-    if (!activeReview) return null;
-    const now = new Date();
+    if (!activeReview || nowTick === 0) return null;
+    const now = new Date(nowTick);
     const log = scheduler.repeat(activeReview.fsrsCard, now);
     return {
       [Rating.Again]: formatInterval(log[Rating.Again].card.due, now),
@@ -1742,7 +1742,7 @@ export default function DictionaryApp() {
       [Rating.Good]: formatInterval(log[Rating.Good].card.due, now),
       [Rating.Easy]: formatInterval(log[Rating.Easy].card.due, now),
     };
-  }, [activeReview]);
+  }, [activeReview, nowTick]);
 
   const handleGrade = useCallback(
     (grade: Grade) => {
