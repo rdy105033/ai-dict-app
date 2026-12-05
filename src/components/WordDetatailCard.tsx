@@ -12,6 +12,8 @@ import {
   CheckCircle2,
   XCircle,
   HelpCircle,
+  Plus,
+  Loader2,
 } from 'lucide-react';
 
 export interface Definition {
@@ -42,6 +44,23 @@ export interface GrammarRuleItem {
   pattern?: string;
   bad_example?: string;
   good_example?: string;
+}
+
+export interface PrepositionContrastItem {
+  pattern: string;
+  object_type?: string;
+  meaning_zh: string;
+  example_en: string;
+  example_zh: string;
+}
+
+export interface PhrasalSeparabilityInfo {
+  type: string;
+  summary_zh: string;
+  noun_examples?: string[];
+  pronoun_good?: string;
+  pronoun_bad?: string;
+  passive_note?: string;
 }
 
 export interface SynonymItem {
@@ -99,6 +118,8 @@ export interface WordEntry {
   antonyms?: AntonymItem[];
   confusables?: ConfusableHintItem[];
   grammar_usage?: (GrammarRuleItem | string)[];
+  preposition_matrix?: PrepositionContrastItem[];
+  phrasal_separability?: PhrasalSeparabilityInfo | null;
   usage_notes?: string[];
   examples?: ExampleSentence[];
   exam_focus?: string;
@@ -136,8 +157,10 @@ export function isLegacyThinEntry(entry: WordEntry): boolean {
 interface WordDetailCardProps {
   entry: WordEntry;
   isInDeck: boolean;
+  expanding?: boolean;
   onToggleDeck: (entry: WordEntry) => void;
   onLookup: (word: string, force?: boolean) => void;
+  onExpandMore?: (entry: WordEntry) => void;
   onPrefetch: (word: string) => void;
   onSpeak: (text: string) => void;
 }
@@ -145,8 +168,10 @@ interface WordDetailCardProps {
 export default function WordDetailCard({
   entry,
   isInDeck,
+  expanding = false,
   onToggleDeck,
   onLookup,
+  onExpandMore,
   onPrefetch,
   onSpeak,
 }: WordDetailCardProps) {
@@ -221,7 +246,7 @@ export default function WordDetailCard({
             <button
               type="button"
               onClick={() => onLookup(entry.word, true)}
-              title="重新生成更豐富的文法、同意字與搭配詞"
+              title="重新生成完整詳解"
               className={`flex items-center gap-1 px-3 py-2.5 rounded-2xl text-xs font-medium border transition active:scale-95 ${
                 isThin
                   ? 'bg-amber-50 text-amber-800 border-amber-200 hover:bg-amber-100'
@@ -254,7 +279,7 @@ export default function WordDetailCard({
           </div>
         </div>
 
-        {/* 核心中文釋義（含熟詞僻義標記） */}
+        {/* 核心中文釋義 */}
         <div className="space-y-3 pt-1">
           {entry.definitions?.map((def, idx) => (
             <div key={idx} className="flex items-start gap-3">
@@ -278,7 +303,7 @@ export default function WordDetailCard({
           ))}
         </div>
 
-        {/* 詞性變化 & 衍生詞家族 & 字根記憶 */}
+        {/* 詞性變化 & 衍生字族 & 字根記憶 */}
         <div className="space-y-2.5 pt-1">
           {entry.word_forms && (
             <div className="text-xs sm:text-sm bg-[#F5F9FC] border border-sky-100 text-slate-700 px-4 py-3 rounded-2xl leading-relaxed">
@@ -565,8 +590,10 @@ export default function WordDetailCard({
           </section>
         )}
 
-        {/* 4. 核心文法、句型與使用提醒 */}
+        {/* 4. 核心文法、介系詞變化對照、動詞片語拆合規則 */}
         {((entry.grammar_usage && entry.grammar_usage.length > 0) ||
+          (entry.preposition_matrix && entry.preposition_matrix.length > 0) ||
+          Boolean(entry.phrasal_separability) ||
           (entry.usage_notes && entry.usage_notes.length > 0)) && (
           <section className="space-y-4">
             <div className="flex items-center justify-between gap-2">
@@ -574,7 +601,7 @@ export default function WordDetailCard({
                 <span className="w-5 h-5 rounded-md bg-amber-100/90 text-amber-800 text-xs inline-flex items-center justify-center">
                   4
                 </span>
-                核心文法、句型與使用陷阱 (Grammar & Usage)
+                核心文法、介系詞變化與片語拆合 (Grammar & Usage)
               </h3>
               {entry.grammar_usage && (
                 <span className="text-[11px] text-slate-400 shrink-0">
@@ -583,6 +610,126 @@ export default function WordDetailCard({
               )}
             </div>
 
+            {/* 4A. 介系詞變化對照表 */}
+            {entry.preposition_matrix && entry.preposition_matrix.length > 0 && (
+              <div className="p-4 rounded-2xl bg-sky-50/55 border border-sky-200/80 space-y-3">
+                <div className="flex items-center justify-between gap-2">
+                  <p className="text-xs font-bold text-sky-900">
+                    介系詞變化對照表 (Preposition Matrix)
+                  </p>
+                  <span className="px-2 py-0.5 rounded-full bg-sky-600 text-white text-[10px] font-bold">
+                    克漏字高頻陷阱
+                  </span>
+                </div>
+                <div className="space-y-2">
+                  {entry.preposition_matrix.map((prep, idx) => (
+                    <div
+                      key={idx}
+                      className="p-3 rounded-xl bg-white border border-sky-100 space-y-1.5"
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="px-2.5 py-0.5 rounded-lg bg-sky-100/80 text-sky-900 font-mono text-xs font-bold">
+                            {prep.pattern}
+                          </span>
+                          {prep.object_type && (
+                            <span className="px-2 py-0.5 rounded bg-slate-100 text-slate-600 text-[10px] font-semibold">
+                              {prep.object_type}
+                            </span>
+                          )}
+                          <span className="text-xs font-bold text-slate-800">
+                            {prep.meaning_zh}
+                          </span>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => onSpeak(prep.example_en)}
+                          className="p-1 text-slate-400 hover:text-sky-600 rounded-lg hover:bg-sky-50 shrink-0"
+                          title="朗讀例句"
+                        >
+                          <Volume2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                      <p className="text-xs text-slate-700 leading-relaxed">{prep.example_en}</p>
+                      <p className="text-[11px] text-slate-500">{prep.example_zh}</p>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {/* 4B. 動詞片語拆合規則 */}
+            {entry.phrasal_separability && (
+              <div className="p-4 rounded-2xl bg-violet-50/55 border border-violet-200/80 space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <p className="text-xs font-bold text-violet-950">
+                    動詞片語拆合規則 (Separability & Pronoun Order)
+                  </p>
+                  <span className="px-2.5 py-0.5 rounded-full bg-violet-600 text-white text-[10px] font-bold">
+                    {entry.phrasal_separability.type}
+                  </span>
+                </div>
+
+                <p className="text-xs sm:text-sm text-slate-700 leading-relaxed font-medium">
+                  {entry.phrasal_separability.summary_zh}
+                </p>
+
+                {entry.phrasal_separability.noun_examples &&
+                  entry.phrasal_separability.noun_examples.length > 0 && (
+                    <div className="flex flex-wrap items-center gap-1.5 text-xs">
+                      <span className="font-semibold text-violet-900">名詞受詞：</span>
+                      {entry.phrasal_separability.noun_examples.map((ex, i) => (
+                        <span
+                          key={i}
+                          className="px-2.5 py-1 rounded-lg bg-white border border-violet-200/70 font-mono text-slate-800"
+                        >
+                          {ex}
+                        </span>
+                      ))}
+                    </div>
+                  )}
+
+                {(entry.phrasal_separability.pronoun_good ||
+                  entry.phrasal_separability.pronoun_bad) && (
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
+                    {entry.phrasal_separability.pronoun_good && (
+                      <div className="px-3 py-2 rounded-xl bg-teal-50/90 border border-teal-200 text-teal-900 flex items-center justify-between gap-2">
+                        <span>
+                          <strong className="mr-1">✅ 代名詞正確：</strong>
+                          <span className="font-mono font-semibold">
+                            {entry.phrasal_separability.pronoun_good}
+                          </span>
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => onSpeak(entry.phrasal_separability!.pronoun_good!)}
+                          className="text-teal-600 hover:text-teal-800 shrink-0"
+                        >
+                          <Volume2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    )}
+                    {entry.phrasal_separability.pronoun_bad && (
+                      <div className="px-3 py-2 rounded-xl bg-rose-50/90 border border-rose-200 text-rose-800">
+                        <strong className="mr-1">❌ 絕對禁止：</strong>
+                        <span className="font-mono line-through opacity-85">
+                          {entry.phrasal_separability.pronoun_bad}
+                        </span>
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {entry.phrasal_separability.passive_note && (
+                  <p className="text-xs text-violet-900/90 bg-white/80 px-3 py-2 rounded-xl border border-violet-100">
+                    <strong>語態提醒：</strong>
+                    {entry.phrasal_separability.passive_note}
+                  </p>
+                )}
+              </div>
+            )}
+
+            {/* 4C. 詳細文法與常見誤區 */}
             {entry.grammar_usage && entry.grammar_usage.length > 0 && (
               <div className="space-y-2.5">
                 {entry.grammar_usage.map((item, i) => {
@@ -659,6 +806,7 @@ export default function WordDetailCard({
               </div>
             )}
 
+            {/* 4D. 語用與寫作避坑提醒 */}
             {entry.usage_notes && entry.usage_notes.length > 0 && (
               <div className="p-4 rounded-2xl bg-indigo-50/45 border border-indigo-200/65 space-y-2">
                 <p className="text-xs font-bold text-indigo-900">語用與寫作避坑提醒：</p>
@@ -674,6 +822,26 @@ export default function WordDetailCard({
                   ))}
                 </ul>
               </div>
+            )}
+
+            {/* 一鍵二次擴充按鈕 */}
+            {onExpandMore && (
+              <button
+                type="button"
+                disabled={expanding}
+                onClick={() => onExpandMore(entry)}
+                className="w-full py-2.5 px-4 rounded-2xl bg-[#F5F9FC] hover:bg-sky-50 border border-sky-200/80 text-sky-700 text-xs sm:text-sm font-medium inline-flex items-center justify-center gap-1.5 disabled:opacity-50 transition"
+              >
+                {expanding ? (
+                  <>
+                    <Loader2 className="w-4 h-4 animate-spin" /> 正在請 AI 補充更多搭配詞・同反義字・介系詞與文法...
+                  </>
+                ) : (
+                  <>
+                    <Plus className="w-4 h-4" /> 再補充更多搭配詞・同反義詞・介系詞與文法考點
+                  </>
+                )}
+              </button>
             )}
           </section>
         )}
