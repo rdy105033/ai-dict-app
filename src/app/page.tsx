@@ -207,6 +207,36 @@ function hydrateFsrsCard(raw: Card): Card {
   };
 }
 
+function mergeQuickAndDetails(base: WordEntry, details: Partial<WordEntry>): WordEntry {
+  const seenEx = new Set<string>();
+  const mergedExamples: ExampleSentence[] = [];
+  [...(base.examples || []), ...(details.examples || [])].forEach((ex) => {
+    const key = ex.en?.trim().toLowerCase();
+    if (key && !seenEx.has(key)) {
+      seenEx.add(key);
+      mergedExamples.push(ex);
+    }
+  });
+
+  return {
+    ...base,
+    collocations: details.collocations ?? base.collocations,
+    synonyms: details.synonyms ?? base.synonyms,
+    antonyms: details.antonyms ?? base.antonyms,
+    confusables: details.confusables ?? base.confusables,
+    grammar_usage: details.grammar_usage ?? base.grammar_usage,
+    preposition_matrix: details.preposition_matrix ?? base.preposition_matrix,
+    phrasal_separability:
+      details.phrasal_separability !== undefined
+        ? details.phrasal_separability
+        : base.phrasal_separability,
+    usage_notes: details.usage_notes ?? base.usage_notes,
+    exam_focus: details.exam_focus ?? base.exam_focus,
+    mini_quiz: details.mini_quiz ?? base.mini_quiz,
+    examples: mergedExamples.length > 0 ? mergedExamples : base.examples,
+  };
+}
+
 function compressImageToDataUrl(file: File, maxDim = 1400, quality = 0.82): Promise<string> {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
