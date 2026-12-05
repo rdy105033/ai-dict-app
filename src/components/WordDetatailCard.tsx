@@ -14,6 +14,7 @@ import {
   HelpCircle,
   Plus,
   Loader2,
+  Copy,
 } from 'lucide-react';
 
 export interface Definition {
@@ -168,6 +169,57 @@ interface WordDetailCardProps {
   onSpeak: (text: string) => void;
 }
 
+function buildMarkdownNote(entry: WordEntry): string {
+  const lines: string[] = [];
+  const phonetic = getPhonetic(entry);
+  lines.push(`# ${entry.word} ${phonetic ? `(${phonetic})` : ''} ${entry.ceec_level || ''}`);
+  if (entry.word_forms) lines.push(`- 詞性變化：${entry.word_forms}`);
+  if (entry.word_roots) lines.push(`- 字根記憶：${entry.word_roots}`);
+  lines.push('');
+  lines.push('## 核心釋義');
+  entry.definitions?.forEach((d) => {
+    lines.push(`- [${d.pos}] ${d.meaning_zh}${d.usage_tip ? `（${d.usage_tip}）` : ''}`);
+  });
+  if (entry.collocations?.length) {
+    lines.push('', '## 常見搭配詞');
+    entry.collocations.forEach((c) => {
+      lines.push(
+        typeof c === 'string' ? `- ${c}` : `- **${c.phrase}**：${c.meaning_zh}`
+      );
+    });
+  }
+  if (entry.synonyms?.length) {
+    lines.push('', '## 同意字辨析');
+    entry.synonyms.forEach((s) => {
+      lines.push(`- **${s.word}** (${s.meaning_zh || ''})：${s.nuance}`);
+    });
+  }
+  if (entry.antonyms?.length) {
+    lines.push('', '## 反義字');
+    entry.antonyms.forEach((a) => {
+      lines.push(`- **${a.word}** (${a.meaning_zh})：${a.nuance || ''}`);
+    });
+  }
+  if (entry.preposition_matrix?.length) {
+    lines.push('', '## 介系詞對照');
+    entry.preposition_matrix.forEach((p) => {
+      lines.push(`- **${p.pattern}**：${p.meaning_zh}（例：${p.example_en}）`);
+    });
+  }
+  if (entry.grammar_usage?.length) {
+    lines.push('', '## 核心文法');
+    entry.grammar_usage.forEach((g) => {
+      lines.push(`- ${getGrammarSummary(g)}`);
+    });
+  }
+  const exs = getExamples(entry);
+  if (exs.length) {
+    lines.push('', '## 例句');
+    exs.forEach((e) => lines.push(`- ${e.en}\n  ${e.zh}`));
+  }
+  return lines.join('\n');
+}
+
 export default function WordDetailCard({
   entry,
   isInDeck,
@@ -182,13 +234,32 @@ export default function WordDetailCard({
   onSpeak,
 }: WordDetailCardProps) {
   const [selectedQuizOption, setSelectedQuizOption] = useState<string | null>(null);
+  const [copiedNote, setCopiedNote] = useState(false);
   const examples = getExamples(entry);
   const isThin = !detailsLoading && isLegacyThinEntry(entry);
 
+  const handleCopyNote = async () => {
+    try {
+      await navigator.clipboard.writeText(buildMarkdownNote(entry));
+      setCopiedNote(true);
+      setTimeout(() => setCopiedNote(false), 1800);
+    } catch {
+      // clipboard blocked or unsupported
+    }
+  };
+
+  const scrollToSection = (id: string) => {
+    const el = document.getElementById(id);
+    if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  };
+
   return (
-    <article className="bg-white rounded-3xl shadow-[0_10px_36px_rgba(14,116,144,0.07)] border border-sky-100 overflow-hidden">
-      {/* ==================== 1. 基本資訊（第一軌 1.5s 秒顯） ==================== */}
-      <div className="p-6 sm:p-8 bg-gradient-to-b from-sky-50/95 via-sky-50/35 to-white border-b border-sky-100/80 space-y-5">
+    <article className="animate-fade-up bg-white rounded-3xl shadow-[0_14px_44px_-12px_rgba(14,116,144,0.12)] border border-slate-200/80 overflow-hidden">
+      {/* 頂部質感漸層飾條 */}
+      <div className="h-1.5 w-full bg-gradient-to-r from-sky-400 via-blue-600 to-indigo-500" />
+
+      {/* ==================== 1. 基本資訊 ==================== */}
+      <div className="p-5 sm:p-8 bg-gradient-to-b from-sky-50/80 via-sky-50/25 to-white border-b border-slate-100 space-y-5">
         {entry.corrected_from && (
           <div className="text-xs text-amber-800 bg-amber-50 border border-amber-200/80 px-3.5 py-1.5 rounded-full inline-flex items-center gap-1.5">
             <Sparkles className="w-3.5 h-3.5 text-amber-600" />
@@ -197,15 +268,15 @@ export default function WordDetailCard({
         )}
 
         <div className="flex flex-wrap items-start justify-between gap-4">
-          <div className="space-y-2">
-            <div className="flex items-center gap-2 text-xs font-bold text-sky-700">
-              <span className="w-5 h-5 rounded-md bg-sky-100 text-sky-700 inline-flex items-center justify-center">
+          <div className="space-y-2.5 min-w-0">
+            <div className="flex items-center gap-2 text-xs font-bold text-sky-700 flex-wrap">
+              <span className="w-5 h-5 rounded-md bg-gradient-to-br from-sky-500 to-blue-600 text-white text-[11px] inline-flex items-center justify-center shadow-2xs">
                 1
               </span>
-              基本資訊與字族拆解
+              <span>基本資訊與字族拆解</span>
               {detailsLoading && (
-                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-sky-100 text-sky-700 text-[10px] font-semibold">
-                  <Loader2 className="w-3 h-3 animate-spin" /> 進階考點同步補齊中...
+                <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-sky-100/90 text-sky-700 text-[10px] font-semibold">
+                  <Loader2 className="w-3 h-3 animate-spin" /> 進階考點補齊中
                 </span>
               )}
             </div>
@@ -217,7 +288,7 @@ export default function WordDetailCard({
               <button
                 type="button"
                 onClick={() => onSpeak(entry.word)}
-                className="p-2.5 rounded-full bg-sky-100/90 text-sky-700 hover:bg-sky-200 active:scale-95 transition shadow-2xs"
+                className="p-2.5 rounded-full bg-sky-100/90 text-sky-700 hover:bg-sky-200 hover:scale-105 active:scale-95 transition shadow-2xs"
                 title="美式發音"
               >
                 <Volume2 className="w-5 h-5" />
@@ -226,13 +297,13 @@ export default function WordDetailCard({
 
             <div className="flex flex-wrap items-center gap-2">
               {getPhonetic(entry) && (
-                <span className="px-2.5 py-0.5 rounded-lg bg-slate-100 text-slate-600 font-mono text-xs sm:text-sm border border-slate-200/60">
+                <span className="px-2.5 py-0.5 rounded-lg bg-slate-100/90 text-slate-700 font-mono text-xs sm:text-sm border border-slate-200/70">
                   KK {getPhonetic(entry)}
                 </span>
               )}
               {entry.syllables && entry.syllables !== entry.word && (
-                <span className="px-2.5 py-0.5 rounded-lg bg-white text-slate-500 font-mono text-xs border border-sky-100">
-                  音節：{entry.syllables}
+                <span className="px-2.5 py-0.5 rounded-lg bg-white text-slate-500 font-mono text-xs border border-slate-200/70">
+                  {entry.syllables}
                 </span>
               )}
               {entry.ceec_level && (
@@ -242,7 +313,7 @@ export default function WordDetailCard({
               )}
               {typeof entry.importance === 'number' && entry.importance > 0 && (
                 <span className="px-2.5 py-0.5 bg-amber-50 text-amber-700 border border-amber-200/70 rounded-lg text-xs font-semibold">
-                  考頻 {'★'.repeat(Math.min(5, Math.max(1, entry.importance)))}
+                  {'★'.repeat(Math.min(5, Math.max(1, entry.importance)))}
                 </span>
               )}
               {entry.lemma && entry.lemma.toLowerCase() !== entry.word.toLowerCase() && (
@@ -253,7 +324,17 @@ export default function WordDetailCard({
             </div>
           </div>
 
-          <div className="flex items-center gap-2">
+          {/* 動作按鈕區 */}
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={handleCopyNote}
+              title="複製完整單字筆記 (Markdown)"
+              className="p-2.5 rounded-2xl bg-white text-slate-500 hover:text-sky-700 border border-slate-200/90 hover:border-sky-300 hover:bg-sky-50 transition active:scale-95"
+            >
+              {copiedNote ? <Check className="w-4 h-4 text-teal-600" /> : <Copy className="w-4 h-4" />}
+            </button>
+
             <button
               type="button"
               disabled={detailsLoading}
@@ -262,25 +343,25 @@ export default function WordDetailCard({
               className={`flex items-center gap-1 px-3 py-2.5 rounded-2xl text-xs font-medium border transition active:scale-95 disabled:opacity-40 ${
                 isThin
                   ? 'bg-amber-50 text-amber-800 border-amber-200 hover:bg-amber-100'
-                  : 'bg-white text-slate-600 border-sky-200/80 hover:bg-sky-50 hover:text-sky-700'
+                  : 'bg-white text-slate-600 border-slate-200/90 hover:bg-sky-50 hover:text-sky-700 hover:border-sky-300'
               }`}
             >
               <RefreshCw className="w-3.5 h-3.5" />
-              <span>{isThin ? '補齊完整詳解' : '重新生成'}</span>
+              <span>{isThin ? '補齊詳解' : '重整'}</span>
             </button>
 
             <button
               type="button"
               onClick={() => onToggleDeck(entry)}
-              className={`flex items-center gap-1.5 px-4 py-2.5 rounded-2xl text-sm font-medium transition active:scale-95 ${
+              className={`flex items-center gap-1.5 px-4 py-2.5 rounded-2xl text-xs sm:text-sm font-semibold transition active:scale-95 ${
                 isInDeck
                   ? 'bg-teal-50 text-teal-700 ring-1 ring-teal-200 hover:bg-teal-100'
-                  : 'bg-gradient-to-r from-sky-500 to-blue-600 text-white hover:opacity-95 shadow-sm shadow-sky-600/20'
+                  : 'bg-gradient-to-r from-sky-500 to-blue-600 text-white hover:opacity-95 shadow-sm shadow-sky-600/25'
               }`}
             >
               {isInDeck ? (
                 <>
-                  <Check className="w-4 h-4" /> 已在單字本
+                  <Check className="w-4 h-4" /> 已收藏
                 </>
               ) : (
                 <>
@@ -292,15 +373,18 @@ export default function WordDetailCard({
         </div>
 
         {/* 核心中文釋義 */}
-        <div className="space-y-3 pt-1">
+        <div className="space-y-2.5 pt-1">
           {entry.definitions?.map((def, idx) => (
-            <div key={idx} className="flex items-start gap-3">
-              <span className="px-2.5 py-0.5 text-xs font-bold bg-sky-600 text-white rounded-md shrink-0 mt-0.5 shadow-2xs">
+            <div
+              key={idx}
+              className="flex items-start gap-3 p-3 rounded-2xl bg-white/80 border border-slate-100 shadow-2xs"
+            >
+              <span className="px-2.5 py-0.5 text-xs font-bold bg-sky-600 text-white rounded-lg shrink-0 mt-0.5">
                 {def.pos}
               </span>
-              <div className="space-y-0.5">
+              <div className="space-y-0.5 min-w-0">
                 <div className="flex items-center gap-2 flex-wrap">
-                  <p className="font-semibold text-base sm:text-lg text-slate-800 leading-snug">
+                  <p className="font-bold text-base sm:text-lg text-slate-900 leading-snug">
                     {def.meaning_zh}
                   </p>
                   {def.is_secondary_meaning && (
@@ -316,24 +400,24 @@ export default function WordDetailCard({
         </div>
 
         {/* 詞性變化 & 衍生字族 & 字根記憶 */}
-        <div className="space-y-2.5 pt-1">
+        <div className="space-y-2.5">
           {entry.word_forms && (
-            <div className="text-xs sm:text-sm bg-[#F5F9FC] border border-sky-100 text-slate-700 px-4 py-3 rounded-2xl leading-relaxed">
-              <span className="font-bold text-sky-900 mr-1.5">詞性與三態變化｜</span>
+            <div className="text-xs sm:text-sm bg-slate-50/90 border border-slate-200/70 text-slate-700 px-4 py-3 rounded-2xl leading-relaxed">
+              <span className="font-bold text-slate-900 mr-1.5">詞性與三態變化｜</span>
               {entry.word_forms}
             </div>
           )}
 
           {entry.word_family && entry.word_family.length > 0 && (
-            <div className="flex flex-wrap items-center gap-2 px-1">
-              <span className="text-xs font-bold text-slate-500">衍生字族：</span>
+            <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+              <span className="text-xs font-bold text-slate-500 mr-1">衍生字族：</span>
               {entry.word_family.map((wf, idx) => (
                 <button
                   key={idx}
                   type="button"
                   onMouseEnter={() => onPrefetch(wf.word)}
                   onClick={() => onLookup(wf.word)}
-                  className="px-3 py-1 rounded-xl bg-white hover:bg-sky-50 border border-sky-200/80 text-xs text-slate-700 hover:text-sky-800 transition inline-flex items-center gap-1 shadow-2xs"
+                  className="px-2.5 py-1 rounded-xl bg-white hover:bg-sky-50 border border-slate-200/80 hover:border-sky-300 text-xs text-slate-700 hover:text-sky-800 transition inline-flex items-center gap-1 shadow-2xs"
                 >
                   <span className="font-bold">{wf.word}</span>
                   <span className="text-sky-600 font-semibold">{wf.pos}</span>
@@ -344,7 +428,7 @@ export default function WordDetailCard({
           )}
 
           {entry.word_roots && (
-            <div className="text-xs sm:text-sm bg-indigo-50/55 border border-indigo-200/70 text-indigo-950 px-4 py-3 rounded-2xl leading-relaxed flex items-start gap-2">
+            <div className="text-xs sm:text-sm bg-indigo-50/60 border border-indigo-200/70 text-indigo-950 px-4 py-3 rounded-2xl leading-relaxed flex items-start gap-2.5">
               <Sparkles className="w-4 h-4 text-indigo-500 shrink-0 mt-0.5" />
               <div>
                 <span className="font-bold text-indigo-900 mr-1.5">字根記憶心法｜</span>
@@ -353,11 +437,29 @@ export default function WordDetailCard({
             </div>
           )}
         </div>
+
+        {/* 快速章節跳轉錨點列 */}
+        <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pt-1">
+          {[
+            { id: 'sec-collocations', label: '2 搭配詞' },
+            { id: 'sec-synonyms', label: '3 同反義字' },
+            { id: 'sec-grammar', label: '4 文法與介系詞' },
+            { id: 'sec-examples', label: '5 例句與測驗' },
+          ].map((sec) => (
+            <button
+              key={sec.id}
+              type="button"
+              onClick={() => scrollToSection(sec.id)}
+              className="px-3 py-1.5 rounded-full bg-white hover:bg-sky-50 border border-slate-200/80 hover:border-sky-300 text-[11px] font-semibold text-slate-600 hover:text-sky-700 transition shrink-0"
+            >
+              {sec.label}
+            </button>
+          ))}
+        </div>
       </div>
 
       {/* ==================== 2–5 大區塊 ==================== */}
-      <div className="p-6 sm:p-8 space-y-9">
-        {/* 第二軌載入錯誤提示 */}
+      <div className="p-5 sm:p-8 space-y-9">
         {!detailsLoading && detailsError && (
           <div className="p-4 rounded-2xl bg-rose-50 border border-rose-200 flex flex-wrap items-center justify-between gap-3">
             <p className="text-xs sm:text-sm text-rose-800">
@@ -375,14 +477,14 @@ export default function WordDetailCard({
           </div>
         )}
 
-        {/* 2. 常見搭配詞（載入中顯示優雅骨架屏） */}
+        {/* 2. 常見搭配詞 */}
         {detailsLoading && (!entry.collocations || entry.collocations.length === 0) ? (
-          <section className="space-y-3">
+          <section id="sec-collocations" className="scroll-mt-20 space-y-3">
             <h3 className="text-sm font-bold text-slate-800 flex items-center gap-2">
               <span className="w-5 h-5 rounded-md bg-sky-100 text-sky-700 text-xs inline-flex items-center justify-center">
                 2
               </span>
-              常見搭配詞與慣用語 (Collocations)
+              常見搭配詞與慣用語
               <span className="text-xs font-normal text-sky-600 flex items-center gap-1 ml-1">
                 <Loader2 className="w-3 h-3 animate-spin" /> 載入中...
               </span>
@@ -397,16 +499,16 @@ export default function WordDetailCard({
         ) : (
           entry.collocations &&
           entry.collocations.length > 0 && (
-            <section className="space-y-3">
-              <div className="flex items-center justify-between gap-2">
-                <h3 className="text-sm font-bold text-slate-800 flex items-center gap-2">
-                  <span className="w-5 h-5 rounded-md bg-sky-100 text-sky-700 text-xs inline-flex items-center justify-center">
+            <section id="sec-collocations" className="scroll-mt-20 space-y-3.5">
+              <div className="flex items-center justify-between gap-2 pb-1 border-b border-slate-100">
+                <h3 className="text-sm font-bold text-slate-900 flex items-center gap-2">
+                  <span className="w-5 h-5 rounded-md bg-gradient-to-br from-sky-500 to-blue-600 text-white text-[11px] inline-flex items-center justify-center">
                     2
                   </span>
-                  常見搭配詞與慣用語 (Collocations) — 寫作與克漏字重點
+                  常見搭配詞與慣用語 (Collocations)
                 </h3>
-                <span className="text-[11px] text-slate-400 shrink-0">
-                  共 {entry.collocations.length} 組
+                <span className="text-[11px] font-medium text-slate-400 shrink-0">
+                  共 {entry.collocations.length} 組 · 寫作克漏字重點
                 </span>
               </div>
 
@@ -423,20 +525,18 @@ export default function WordDetailCard({
                     <div
                       key={i}
                       onClick={() => onLookup(phrase)}
-                      className="group p-3.5 rounded-2xl bg-[#F7FAFC] hover:bg-sky-50/90 border border-sky-100 hover:border-sky-300 cursor-pointer transition flex items-start justify-between gap-2 shadow-2xs"
+                      className="group p-3.5 rounded-2xl bg-slate-50/80 hover:bg-sky-50/90 border border-slate-200/70 hover:border-sky-300 cursor-pointer transition flex items-start justify-between gap-2"
                     >
                       <div className="min-w-0 space-y-1">
                         {category && (
-                          <span className="inline-block px-2 py-0.5 rounded bg-sky-100/80 text-sky-800 text-[10px] font-bold">
+                          <span className="inline-block px-2 py-0.5 rounded-md bg-sky-100/90 text-sky-800 text-[10px] font-bold">
                             {category}
                           </span>
                         )}
                         <p className="font-bold text-sm text-slate-900 group-hover:text-sky-700 leading-snug">
                           {phrase}
                         </p>
-                        {meaning && (
-                          <p className="text-xs font-medium text-sky-800/90">{meaning}</p>
-                        )}
+                        {meaning && <p className="text-xs font-medium text-sky-800">{meaning}</p>}
                         {exampleEn && (
                           <p className="text-[11px] text-slate-500 italic leading-relaxed">
                             {exampleEn}
@@ -463,11 +563,11 @@ export default function WordDetailCard({
           )
         )}
 
-        {/* 3. 同意字、反義字與易混淆字（載入中顯示骨架屏） */}
+        {/* 3. 同意字、反義字與易混淆字 */}
         {detailsLoading &&
         (!entry.synonyms || entry.synonyms.length === 0) &&
         (!entry.antonyms || entry.antonyms.length === 0) ? (
-          <section className="space-y-3">
+          <section id="sec-synonyms" className="scroll-mt-20 space-y-3">
             <h3 className="text-sm font-bold text-slate-800 flex items-center gap-2">
               <span className="w-5 h-5 rounded-md bg-teal-50 text-teal-700 text-xs inline-flex items-center justify-center">
                 3
@@ -486,24 +586,26 @@ export default function WordDetailCard({
           ((entry.synonyms && entry.synonyms.length > 0) ||
             (entry.antonyms && entry.antonyms.length > 0) ||
             (entry.confusables && entry.confusables.length > 0)) && (
-            <section className="space-y-4">
-              <h3 className="text-sm font-bold text-slate-800 flex items-center gap-2">
-                <span className="w-5 h-5 rounded-md bg-teal-50 text-teal-700 text-xs inline-flex items-center justify-center">
-                  3
-                </span>
-                同意字、反義字與易混淆字辨析 (Synonyms & Antonyms)
-              </h3>
+            <section id="sec-synonyms" className="scroll-mt-20 space-y-4">
+              <div className="flex items-center justify-between gap-2 pb-1 border-b border-slate-100">
+                <h3 className="text-sm font-bold text-slate-900 flex items-center gap-2">
+                  <span className="w-5 h-5 rounded-md bg-gradient-to-br from-teal-500 to-emerald-600 text-white text-[11px] inline-flex items-center justify-center">
+                    3
+                  </span>
+                  同意字、反義字與易混淆字辨析 (Synonyms & Antonyms)
+                </h3>
+              </div>
 
               {entry.synonyms && entry.synonyms.length > 0 && (
                 <div className="space-y-2.5">
-                  <p className="text-xs font-semibold text-teal-700">
+                  <p className="text-xs font-bold text-teal-700">
                     同意替換字 (Synonyms · 共 {entry.synonyms.length} 個，作文／閱讀加分)：
                   </p>
-                  <div className="space-y-2.5">
+                  <div className="space-y-2">
                     {entry.synonyms.map((syn, i) => (
                       <div
                         key={i}
-                        className="p-3.5 rounded-2xl bg-teal-50/45 hover:bg-teal-50/80 border border-teal-200/65 text-sm transition space-y-1.5"
+                        className="p-3.5 rounded-2xl bg-teal-50/40 hover:bg-teal-50/75 border border-teal-200/70 text-sm transition space-y-1.5"
                       >
                         <div className="flex items-center justify-between gap-2">
                           <div className="flex items-center gap-2 flex-wrap">
@@ -525,7 +627,7 @@ export default function WordDetailCard({
                               </span>
                             )}
                             {syn.register && (
-                              <span className="px-2 py-0.5 rounded bg-teal-100/70 text-teal-800 text-[10px] font-semibold">
+                              <span className="px-2 py-0.5 rounded bg-teal-100/80 text-teal-800 text-[10px] font-semibold">
                                 {syn.register}
                               </span>
                             )}
@@ -547,7 +649,7 @@ export default function WordDetailCard({
                           {syn.nuance}
                         </p>
                         {syn.example_en && (
-                          <p className="text-xs text-teal-900/75 italic bg-white/75 px-2.5 py-1.5 rounded-xl border border-teal-100 flex items-center justify-between gap-2">
+                          <p className="text-xs text-teal-900/75 italic bg-white/80 px-3 py-1.5 rounded-xl border border-teal-100 flex items-center justify-between gap-2">
                             <span>例：{syn.example_en}</span>
                             <button
                               type="button"
@@ -566,7 +668,7 @@ export default function WordDetailCard({
 
               {entry.antonyms && entry.antonyms.length > 0 && (
                 <div className="space-y-2.5 pt-1">
-                  <p className="text-xs font-semibold text-rose-700">
+                  <p className="text-xs font-bold text-rose-700">
                     反義字對照 (Antonyms · 共 {entry.antonyms.length} 個)：
                   </p>
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
@@ -575,7 +677,7 @@ export default function WordDetailCard({
                         key={i}
                         onMouseEnter={() => onPrefetch(ant.word)}
                         onClick={() => onLookup(ant.word)}
-                        className="p-3.5 rounded-2xl bg-rose-50/50 hover:bg-rose-50 border border-rose-200/70 hover:border-rose-300 cursor-pointer transition space-y-1"
+                        className="p-3.5 rounded-2xl bg-rose-50/45 hover:bg-rose-50/85 border border-rose-200/70 hover:border-rose-300 cursor-pointer transition space-y-1"
                       >
                         <div className="flex items-center justify-between gap-2">
                           <div className="flex items-center gap-1.5 flex-wrap">
@@ -616,7 +718,7 @@ export default function WordDetailCard({
 
               {entry.confusables && entry.confusables.length > 0 && (
                 <div className="space-y-2 pt-1">
-                  <p className="text-xs font-semibold text-purple-700">
+                  <p className="text-xs font-bold text-purple-700">
                     形近／易混淆字辨析 (Confusables)：
                   </p>
                   <div className="space-y-2">
@@ -625,7 +727,7 @@ export default function WordDetailCard({
                         key={i}
                         onMouseEnter={() => onPrefetch(cf.word)}
                         onClick={() => onLookup(cf.word)}
-                        className="p-3.5 rounded-2xl bg-purple-50/45 hover:bg-purple-50/80 border border-purple-200/65 cursor-pointer transition flex items-start justify-between gap-2"
+                        className="p-3.5 rounded-2xl bg-purple-50/45 hover:bg-purple-50/85 border border-purple-200/65 cursor-pointer transition flex items-start justify-between gap-2"
                       >
                         <div className="space-y-1">
                           <div className="flex items-center gap-2 flex-wrap">
@@ -669,7 +771,7 @@ export default function WordDetailCard({
         {detailsLoading &&
         (!entry.grammar_usage || entry.grammar_usage.length === 0) &&
         (!entry.preposition_matrix || entry.preposition_matrix.length === 0) ? (
-          <section className="space-y-3">
+          <section id="sec-grammar" className="scroll-mt-20 space-y-3">
             <h3 className="text-sm font-bold text-slate-800 flex items-center gap-2">
               <span className="w-5 h-5 rounded-md bg-amber-100/90 text-amber-800 text-xs inline-flex items-center justify-center">
                 4
@@ -689,16 +791,16 @@ export default function WordDetailCard({
             (entry.preposition_matrix && entry.preposition_matrix.length > 0) ||
             Boolean(entry.phrasal_separability) ||
             (entry.usage_notes && entry.usage_notes.length > 0)) && (
-            <section className="space-y-4">
-              <div className="flex items-center justify-between gap-2">
-                <h3 className="text-sm font-bold text-slate-800 flex items-center gap-2">
-                  <span className="w-5 h-5 rounded-md bg-amber-100/90 text-amber-800 text-xs inline-flex items-center justify-center">
+            <section id="sec-grammar" className="scroll-mt-20 space-y-4">
+              <div className="flex items-center justify-between gap-2 pb-1 border-b border-slate-100">
+                <h3 className="text-sm font-bold text-slate-900 flex items-center gap-2">
+                  <span className="w-5 h-5 rounded-md bg-gradient-to-br from-amber-500 to-orange-500 text-white text-[11px] inline-flex items-center justify-center">
                     4
                   </span>
                   核心文法、介系詞變化與片語拆合 (Grammar & Usage)
                 </h3>
                 {entry.grammar_usage && (
-                  <span className="text-[11px] text-slate-400 shrink-0">
+                  <span className="text-[11px] font-medium text-slate-400 shrink-0">
                     共 {entry.grammar_usage.length} 條考點
                   </span>
                 )}
@@ -718,11 +820,11 @@ export default function WordDetailCard({
                     {entry.preposition_matrix.map((prep, idx) => (
                       <div
                         key={idx}
-                        className="p-3 rounded-xl bg-white border border-sky-100 space-y-1.5"
+                        className="p-3.5 rounded-xl bg-white border border-sky-100 space-y-1.5 shadow-2xs"
                       >
                         <div className="flex flex-wrap items-center justify-between gap-2">
                           <div className="flex flex-wrap items-center gap-2">
-                            <span className="px-2.5 py-0.5 rounded-lg bg-sky-100/80 text-sky-900 font-mono text-xs font-bold">
+                            <span className="px-2.5 py-0.5 rounded-lg bg-sky-100/90 text-sky-900 font-mono text-xs font-bold">
                               {prep.pattern}
                             </span>
                             {prep.object_type && (
@@ -919,7 +1021,7 @@ export default function WordDetailCard({
                   type="button"
                   disabled={expanding}
                   onClick={() => onExpandMore(entry)}
-                  className="w-full py-2.5 px-4 rounded-2xl bg-[#F5F9FC] hover:bg-sky-50 border border-sky-200/80 text-sky-700 text-xs sm:text-sm font-medium inline-flex items-center justify-center gap-1.5 disabled:opacity-50 transition"
+                  className="w-full py-2.5 px-4 rounded-2xl bg-slate-50 hover:bg-sky-50 border border-slate-200 hover:border-sky-300 text-sky-700 text-xs sm:text-sm font-semibold inline-flex items-center justify-center gap-1.5 disabled:opacity-50 transition"
                 >
                   {expanding ? (
                     <>
@@ -938,16 +1040,18 @@ export default function WordDetailCard({
 
         {/* 5. 學測級例句與隨堂驗收 */}
         {(examples.length > 0 || entry.exam_focus || entry.mini_quiz) && (
-          <section className="space-y-4">
-            <h3 className="text-sm font-bold text-slate-800 flex items-center gap-2">
-              <span className="w-5 h-5 rounded-md bg-blue-100 text-blue-700 text-xs inline-flex items-center justify-center">
-                5
-              </span>
-              學測級例句與大考實戰 (Example Sentences)
-            </h3>
+          <section id="sec-examples" className="scroll-mt-20 space-y-4">
+            <div className="flex items-center justify-between gap-2 pb-1 border-b border-slate-100">
+              <h3 className="text-sm font-bold text-slate-900 flex items-center gap-2">
+                <span className="w-5 h-5 rounded-md bg-gradient-to-br from-blue-500 to-indigo-600 text-white text-[11px] inline-flex items-center justify-center">
+                  5
+                </span>
+                學測級例句與大考實戰 (Example Sentences)
+              </h3>
+            </div>
 
             {entry.exam_focus && (
-              <div className="p-3.5 rounded-2xl bg-sky-50/80 border border-sky-200/80 text-xs sm:text-sm text-sky-950 leading-relaxed flex items-start gap-2">
+              <div className="p-3.5 rounded-2xl bg-sky-50/80 border border-sky-200/80 text-xs sm:text-sm text-sky-950 leading-relaxed flex items-start gap-2.5">
                 <Award className="w-4 h-4 text-sky-600 shrink-0 mt-0.5" />
                 <div>
                   <span className="font-bold text-sky-900 mr-1.5">大考命題焦點｜</span>
@@ -960,14 +1064,14 @@ export default function WordDetailCard({
               {examples.map((ex, i) => (
                 <div
                   key={i}
-                  className="p-4 rounded-2xl bg-[#F7FAFC] border border-sky-100 space-y-1.5 hover:border-sky-200 transition"
+                  className="p-4 rounded-2xl bg-slate-50/80 border border-slate-200/70 space-y-1.5 hover:border-sky-300 hover:bg-sky-50/30 transition"
                 >
                   {ex.tag && (
-                    <span className="inline-block px-2 py-0.5 rounded-md bg-blue-50 text-blue-700 text-[10px] font-bold">
+                    <span className="inline-block px-2 py-0.5 rounded-md bg-blue-100/80 text-blue-800 text-[10px] font-bold">
                       {ex.tag}
                     </span>
                   )}
-                  <p className="text-sm sm:text-base text-slate-800 leading-relaxed flex items-start justify-between gap-3">
+                  <p className="text-sm sm:text-base text-slate-800 leading-relaxed flex items-start justify-between gap-3 font-medium">
                     <span>{ex.en}</span>
                     <button
                       type="button"
@@ -984,7 +1088,7 @@ export default function WordDetailCard({
             </div>
 
             {entry.mini_quiz && entry.mini_quiz.options?.length > 0 && (
-              <div className="p-4 sm:p-5 rounded-2xl bg-gradient-to-br from-sky-50/90 to-blue-50/50 border border-sky-200/80 space-y-3">
+              <div className="p-4 sm:p-5 rounded-2xl bg-gradient-to-br from-sky-50/90 to-indigo-50/50 border border-sky-200/80 space-y-3">
                 <div className="flex items-center justify-between gap-2">
                   <span className="text-xs font-bold text-sky-800 flex items-center gap-1.5">
                     <HelpCircle className="w-4 h-4 text-sky-600" />
@@ -994,7 +1098,7 @@ export default function WordDetailCard({
                     <button
                       type="button"
                       onClick={() => setSelectedQuizOption(null)}
-                      className="text-[11px] text-sky-600 hover:underline"
+                      className="text-[11px] text-sky-600 hover:underline font-medium"
                     >
                       重測一次
                     </button>
