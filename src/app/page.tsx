@@ -320,6 +320,9 @@ export default function DictionaryApp() {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [currentEntry, setCurrentEntry] = useState<WordEntry | null>(null);
+  const [detailsLoading, setDetailsLoading] = useState(false);
+  const [detailsError, setDetailsError] = useState('');
+  const activeLookupIdRef = useRef(0);
   const [expandingEntry, setExpandingEntry] = useState(false);
   const [cache, setCache] = useState<Record<string, WordEntry>>({});
   const [history, setHistory] = useState<string[]>([]);
