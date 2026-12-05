@@ -848,7 +848,99 @@ export default function DictionaryApp() {
     e.preventDefault();
     executeLookup(query);
   };
+  
+const handleExpandEntry = useCallback(
+  async (entry: WordEntry) => {
+    setExpandingEntry(true);
+    try {
+      const existing = {
+        collocations: (entry.collocations || []).map((c) =>
+          typeof c === 'string' ? c : c.phrase
+        ),
+        synonyms: (entry.synonyms || []).map((s) => s.word),
+        antonyms: (entry.antonyms || []).map((a) => a.word),
+        prepositions: (entry.preposition_matrix || []).map((p) => p.pattern),
+        grammar: (entry.grammar_usage || []).map((g) => getGrammarSummary(g)),
+      };
 
+      const res = await fetch('/api/lookup', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          word: entry.word,
+          mode: 'expand',
+          existing,
+        }),
+      });
+      const extra = await res.json();
+      if (!res.ok) throw new Error(extra.error || '擴充失敗');
+
+      const dedupeByKey = <T,>(base: T[], incoming: T[], getKey: (item: T) => string) => {
+        const seen = new Set(base.map((i) => getKey(i).trim().toLowerCase()));
+        const result = [...base];
+        incoming.forEach((item) => {
+          const k = getKey(item).trim().toLowerCase();
+          if (k && !seen.has(k)) {
+            seen.add(k);
+            result.push(item);
+          }
+        });
+        return result;
+      };
+
+      const merged: WordEntry = {
+        ...entry,
+        collocations: dedupeByKey(
+          entry.collocations || [],
+          Array.isArray(extra.collocations) ? extra.collocations : [],
+          (c) => (typeof c === 'string' ? c : c.phrase)
+        ),
+        synonyms: dedupeByKey(
+          entry.synonyms || [],
+          Array.isArray(extra.synonyms) ? extra.synonyms : [],
+          (s) => s.word
+        ),
+        antonyms: dedupeByKey(
+          entry.antonyms || [],
+          Array.isArray(extra.antonyms) ? extra.antonyms : [],
+          (a) => a.word
+        ),
+        preposition_matrix: dedupeByKey(
+          entry.preposition_matrix || [],
+          Array.isArray(extra.preposition_matrix) ? extra.preposition_matrix : [],
+          (p) => p.pattern
+        ),
+        grammar_usage: dedupeByKey(
+          entry.grammar_usage || [],
+          Array.isArray(extra.grammar_usage) ? extra.grammar_usage : [],
+          (g) => getGrammarSummary(g)
+        ),
+      };
+
+      const canonicalKey = merged.word.toLowerCase();
+      setCurrentEntry(merged);
+      setCache((prev) => {
+        const next = { ...prev, [canonicalKey]: merged };
+        cacheRef.current = next;
+        safeSetStorage(CACHE_KEY, JSON.stringify(next));
+        return next;
+      });
+      setDeck((prev) => {
+        if (!prev[canonicalKey]) return prev;
+        const next = { ...prev, [canonicalKey]: { ...prev[canonicalKey], entry: merged } };
+        safeSetStorage(DECK_KEY, JSON.stringify(next));
+        return next;
+      });
+
+      triggerToast(`已為「${merged.word}」補充更多文法、搭配與同反義詞！`);
+    } catch (err) {
+      triggerToast(err instanceof Error ? err.message : '擴充失敗，請稍後再試');
+    } finally {
+      setExpandingEntry(false);
+    }
+  },
+  [triggerToast]
+);
   const enrichWordsInBackground = useCallback(
     async (wordList: string[]) => {
       const targets = Array.from(
