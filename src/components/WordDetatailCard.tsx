@@ -157,9 +157,12 @@ export function isLegacyThinEntry(entry: WordEntry): boolean {
 interface WordDetailCardProps {
   entry: WordEntry;
   isInDeck: boolean;
+  detailsLoading?: boolean;
+  detailsError?: string;
   expanding?: boolean;
   onToggleDeck: (entry: WordEntry) => void;
   onLookup: (word: string, force?: boolean) => void;
+  onRetryDetails?: (entry: WordEntry) => void;
   onExpandMore?: (entry: WordEntry) => void;
   onPrefetch: (word: string) => void;
   onSpeak: (text: string) => void;
@@ -168,20 +171,23 @@ interface WordDetailCardProps {
 export default function WordDetailCard({
   entry,
   isInDeck,
+  detailsLoading = false,
+  detailsError = '',
   expanding = false,
   onToggleDeck,
   onLookup,
+  onRetryDetails,
   onExpandMore,
   onPrefetch,
   onSpeak,
 }: WordDetailCardProps) {
   const [selectedQuizOption, setSelectedQuizOption] = useState<string | null>(null);
   const examples = getExamples(entry);
-  const isThin = isLegacyThinEntry(entry);
+  const isThin = !detailsLoading && isLegacyThinEntry(entry);
 
   return (
     <article className="bg-white rounded-3xl shadow-[0_10px_36px_rgba(14,116,144,0.07)] border border-sky-100 overflow-hidden">
-      {/* ==================== 1. 基本資訊 ==================== */}
+      {/* ==================== 1. 基本資訊（第一軌 1.5s 秒顯） ==================== */}
       <div className="p-6 sm:p-8 bg-gradient-to-b from-sky-50/95 via-sky-50/35 to-white border-b border-sky-100/80 space-y-5">
         {entry.corrected_from && (
           <div className="text-xs text-amber-800 bg-amber-50 border border-amber-200/80 px-3.5 py-1.5 rounded-full inline-flex items-center gap-1.5">
@@ -197,6 +203,11 @@ export default function WordDetailCard({
                 1
               </span>
               基本資訊與字族拆解
+              {detailsLoading && (
+                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-sky-100 text-sky-700 text-[10px] font-semibold">
+                  <Loader2 className="w-3 h-3 animate-spin" /> 進階考點同步補齊中...
+                </span>
+              )}
             </div>
 
             <div className="flex items-center gap-3 flex-wrap">
@@ -245,9 +256,10 @@ export default function WordDetailCard({
           <div className="flex items-center gap-2">
             <button
               type="button"
+              disabled={detailsLoading}
               onClick={() => onLookup(entry.word, true)}
               title="重新生成完整詳解"
-              className={`flex items-center gap-1 px-3 py-2.5 rounded-2xl text-xs font-medium border transition active:scale-95 ${
+              className={`flex items-center gap-1 px-3 py-2.5 rounded-2xl text-xs font-medium border transition active:scale-95 disabled:opacity-40 ${
                 isThin
                   ? 'bg-amber-50 text-amber-800 border-amber-200 hover:bg-amber-100'
                   : 'bg-white text-slate-600 border-sky-200/80 hover:bg-sky-50 hover:text-sky-700'
@@ -345,505 +357,583 @@ export default function WordDetailCard({
 
       {/* ==================== 2–5 大區塊 ==================== */}
       <div className="p-6 sm:p-8 space-y-9">
-        {/* 2. 常見搭配詞與慣用語 */}
-        {entry.collocations && entry.collocations.length > 0 && (
-          <section className="space-y-3">
-            <div className="flex items-center justify-between gap-2">
-              <h3 className="text-sm font-bold text-slate-800 flex items-center gap-2">
-                <span className="w-5 h-5 rounded-md bg-sky-100 text-sky-700 text-xs inline-flex items-center justify-center">
-                  2
-                </span>
-                常見搭配詞與慣用語 (Collocations) — 寫作與克漏字重點
-              </h3>
-              <span className="text-[11px] text-slate-400 shrink-0">
-                共 {entry.collocations.length} 組
-              </span>
-            </div>
-
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-              {entry.collocations.map((col, i) => {
-                const isStr = typeof col === 'string';
-                const phrase = isStr ? col : col.phrase;
-                const category = isStr ? undefined : col.category;
-                const meaning = isStr ? '' : col.meaning_zh;
-                const exampleEn = isStr ? '' : col.example_en;
-                const exampleZh = isStr ? '' : col.example_zh;
-
-                return (
-                  <div
-                    key={i}
-                    onClick={() => onLookup(phrase)}
-                    className="group p-3.5 rounded-2xl bg-[#F7FAFC] hover:bg-sky-50/90 border border-sky-100 hover:border-sky-300 cursor-pointer transition flex items-start justify-between gap-2 shadow-2xs"
-                  >
-                    <div className="min-w-0 space-y-1">
-                      {category && (
-                        <span className="inline-block px-2 py-0.5 rounded bg-sky-100/80 text-sky-800 text-[10px] font-bold">
-                          {category}
-                        </span>
-                      )}
-                      <p className="font-bold text-sm text-slate-900 group-hover:text-sky-700 leading-snug">
-                        {phrase}
-                      </p>
-                      {meaning && <p className="text-xs font-medium text-sky-800/90">{meaning}</p>}
-                      {exampleEn && (
-                        <p className="text-[11px] text-slate-500 italic leading-relaxed">
-                          {exampleEn}
-                        </p>
-                      )}
-                      {exampleZh && <p className="text-[11px] text-slate-400">{exampleZh}</p>}
-                    </div>
-                    <button
-                      type="button"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        onSpeak((exampleEn || phrase).replace(/\+\s*[A-Za-z/-]+/g, ''));
-                      }}
-                      className="p-1.5 text-slate-400 hover:text-sky-600 rounded-lg hover:bg-white shrink-0"
-                      title="朗讀搭配詞"
-                    >
-                      <Volume2 className="w-3.5 h-3.5" />
-                    </button>
-                  </div>
-                );
-              })}
-            </div>
-          </section>
+        {/* 第二軌載入錯誤提示 */}
+        {!detailsLoading && detailsError && (
+          <div className="p-4 rounded-2xl bg-rose-50 border border-rose-200 flex flex-wrap items-center justify-between gap-3">
+            <p className="text-xs sm:text-sm text-rose-800">
+              進階搭配詞、同反義詞與文法考點載入失敗：{detailsError}
+            </p>
+            {onRetryDetails && (
+              <button
+                type="button"
+                onClick={() => onRetryDetails(entry)}
+                className="px-3.5 py-1.5 rounded-xl bg-rose-600 text-white text-xs font-medium hover:bg-rose-700 inline-flex items-center gap-1 transition"
+              >
+                <RefreshCw className="w-3.5 h-3.5" /> 立即重試補齊
+              </button>
+            )}
+          </div>
         )}
 
-        {/* 3. 同意字、反義字與易混淆字 */}
-        {((entry.synonyms && entry.synonyms.length > 0) ||
-          (entry.antonyms && entry.antonyms.length > 0) ||
-          (entry.confusables && entry.confusables.length > 0)) && (
-          <section className="space-y-4">
+        {/* 2. 常見搭配詞（載入中顯示優雅骨架屏） */}
+        {detailsLoading && (!entry.collocations || entry.collocations.length === 0) ? (
+          <section className="space-y-3">
             <h3 className="text-sm font-bold text-slate-800 flex items-center gap-2">
-              <span className="w-5 h-5 rounded-md bg-teal-50 text-teal-700 text-xs inline-flex items-center justify-center">
-                3
+              <span className="w-5 h-5 rounded-md bg-sky-100 text-sky-700 text-xs inline-flex items-center justify-center">
+                2
               </span>
-              同意字、反義字與易混淆字辨析 (Synonyms & Antonyms)
+              常見搭配詞與慣用語 (Collocations)
+              <span className="text-xs font-normal text-sky-600 flex items-center gap-1 ml-1">
+                <Loader2 className="w-3 h-3 animate-spin" /> 載入中...
+              </span>
             </h3>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 animate-pulse">
+              <div className="h-20 rounded-2xl bg-sky-50/70 border border-sky-100" />
+              <div className="h-20 rounded-2xl bg-sky-50/70 border border-sky-100" />
+              <div className="h-20 rounded-2xl bg-sky-50/70 border border-sky-100" />
+              <div className="h-20 rounded-2xl bg-sky-50/70 border border-sky-100" />
+            </div>
+          </section>
+        ) : (
+          entry.collocations &&
+          entry.collocations.length > 0 && (
+            <section className="space-y-3">
+              <div className="flex items-center justify-between gap-2">
+                <h3 className="text-sm font-bold text-slate-800 flex items-center gap-2">
+                  <span className="w-5 h-5 rounded-md bg-sky-100 text-sky-700 text-xs inline-flex items-center justify-center">
+                    2
+                  </span>
+                  常見搭配詞與慣用語 (Collocations) — 寫作與克漏字重點
+                </h3>
+                <span className="text-[11px] text-slate-400 shrink-0">
+                  共 {entry.collocations.length} 組
+                </span>
+              </div>
 
-            {entry.synonyms && entry.synonyms.length > 0 && (
-              <div className="space-y-2.5">
-                <p className="text-xs font-semibold text-teal-700">
-                  同意替換字 (Synonyms · 共 {entry.synonyms.length} 個，作文／閱讀加分)：
-                </p>
-                <div className="space-y-2.5">
-                  {entry.synonyms.map((syn, i) => (
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                {entry.collocations.map((col, i) => {
+                  const isStr = typeof col === 'string';
+                  const phrase = isStr ? col : col.phrase;
+                  const category = isStr ? undefined : col.category;
+                  const meaning = isStr ? '' : col.meaning_zh;
+                  const exampleEn = isStr ? '' : col.example_en;
+                  const exampleZh = isStr ? '' : col.example_zh;
+
+                  return (
                     <div
                       key={i}
-                      className="p-3.5 rounded-2xl bg-teal-50/45 hover:bg-teal-50/80 border border-teal-200/65 text-sm transition space-y-1.5"
+                      onClick={() => onLookup(phrase)}
+                      className="group p-3.5 rounded-2xl bg-[#F7FAFC] hover:bg-sky-50/90 border border-sky-100 hover:border-sky-300 cursor-pointer transition flex items-start justify-between gap-2 shadow-2xs"
                     >
-                      <div className="flex items-center justify-between gap-2">
-                        <div className="flex items-center gap-2 flex-wrap">
-                          <button
-                            type="button"
-                            onMouseEnter={() => onPrefetch(syn.word)}
-                            onClick={() => onLookup(syn.word)}
-                            className="font-extrabold text-teal-800 hover:text-teal-600 inline-flex items-center gap-0.5"
-                          >
-                            {syn.word}
-                            <ArrowUpRight className="w-3.5 h-3.5 opacity-60" />
-                          </button>
-                          {syn.pos && (
-                            <span className="text-xs text-teal-700/80 font-medium">{syn.pos}</span>
-                          )}
-                          {syn.level && (
-                            <span className="px-1.5 py-0.5 rounded bg-white text-teal-700 border border-teal-200 text-[10px] font-bold">
-                              {syn.level}
-                            </span>
-                          )}
-                          {syn.register && (
-                            <span className="px-2 py-0.5 rounded bg-teal-100/70 text-teal-800 text-[10px] font-semibold">
-                              {syn.register}
-                            </span>
-                          )}
-                          {syn.meaning_zh && (
-                            <span className="px-2 py-0.5 rounded-md bg-white text-teal-900 text-xs font-semibold border border-teal-100">
-                              {syn.meaning_zh}
-                            </span>
-                          )}
-                        </div>
-                        <button
-                          type="button"
-                          onClick={() => onSpeak(syn.word)}
-                          className="p-1 text-teal-600/70 hover:text-teal-700 rounded-lg hover:bg-white/80"
-                        >
-                          <Volume2 className="w-3.5 h-3.5" />
-                        </button>
-                      </div>
-                      <p className="text-slate-700 text-xs sm:text-sm leading-relaxed">
-                        {syn.nuance}
-                      </p>
-                      {syn.example_en && (
-                        <p className="text-xs text-teal-900/75 italic bg-white/75 px-2.5 py-1.5 rounded-xl border border-teal-100 flex items-center justify-between gap-2">
-                          <span>例：{syn.example_en}</span>
-                          <button
-                            type="button"
-                            onClick={() => onSpeak(syn.example_en!)}
-                            className="text-teal-600 hover:text-teal-800 shrink-0"
-                          >
-                            <Volume2 className="w-3 h-3" />
-                          </button>
+                      <div className="min-w-0 space-y-1">
+                        {category && (
+                          <span className="inline-block px-2 py-0.5 rounded bg-sky-100/80 text-sky-800 text-[10px] font-bold">
+                            {category}
+                          </span>
+                        )}
+                        <p className="font-bold text-sm text-slate-900 group-hover:text-sky-700 leading-snug">
+                          {phrase}
                         </p>
-                      )}
-                    </div>
-                  ))}
-                </div>
-              </div>
-            )}
-
-            {entry.antonyms && entry.antonyms.length > 0 && (
-              <div className="space-y-2.5 pt-1">
-                <p className="text-xs font-semibold text-rose-700">
-                  反義字對照 (Antonyms · 共 {entry.antonyms.length} 個)：
-                </p>
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                  {entry.antonyms.map((ant, i) => (
-                    <div
-                      key={i}
-                      onMouseEnter={() => onPrefetch(ant.word)}
-                      onClick={() => onLookup(ant.word)}
-                      className="p-3.5 rounded-2xl bg-rose-50/50 hover:bg-rose-50 border border-rose-200/70 hover:border-rose-300 cursor-pointer transition space-y-1"
-                    >
-                      <div className="flex items-center justify-between gap-2">
-                        <div className="flex items-center gap-1.5 flex-wrap">
-                          <span className="font-bold text-sm text-rose-900 inline-flex items-center gap-0.5">
-                            {ant.word}
-                            <ArrowUpRight className="w-3 h-3 opacity-60" />
-                          </span>
-                          {ant.level && (
-                            <span className="px-1.5 py-0.5 rounded bg-white text-rose-700 border border-rose-200 text-[10px] font-bold">
-                              {ant.level}
-                            </span>
-                          )}
-                          {ant.meaning_zh && (
-                            <span className="text-xs text-rose-700 font-semibold">
-                              {ant.meaning_zh}
-                            </span>
-                          )}
-                        </div>
-                        <button
-                          type="button"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            onSpeak(ant.word);
-                          }}
-                          className="p-1 text-rose-400 hover:text-rose-700 rounded-lg hover:bg-white/80"
-                        >
-                          <Volume2 className="w-3.5 h-3.5" />
-                        </button>
-                      </div>
-                      {ant.nuance && (
-                        <p className="text-xs text-slate-600 leading-relaxed">{ant.nuance}</p>
-                      )}
-                    </div>
-                  ))}
-                </div>
-              </div>
-            )}
-
-            {entry.confusables && entry.confusables.length > 0 && (
-              <div className="space-y-2 pt-1">
-                <p className="text-xs font-semibold text-purple-700">
-                  形近／易混淆字辨析 (Confusables)：
-                </p>
-                <div className="space-y-2">
-                  {entry.confusables.map((cf, i) => (
-                    <div
-                      key={i}
-                      onMouseEnter={() => onPrefetch(cf.word)}
-                      onClick={() => onLookup(cf.word)}
-                      className="p-3.5 rounded-2xl bg-purple-50/45 hover:bg-purple-50/80 border border-purple-200/65 cursor-pointer transition flex items-start justify-between gap-2"
-                    >
-                      <div className="space-y-1">
-                        <div className="flex items-center gap-2 flex-wrap">
-                          <span className="font-bold text-sm text-purple-900 inline-flex items-center gap-0.5">
-                            {cf.word}
-                            <ArrowUpRight className="w-3 h-3 opacity-60" />
-                          </span>
-                          {cf.pos && (
-                            <span className="px-1.5 py-0.5 rounded bg-purple-100 text-purple-800 text-[10px] font-bold">
-                              {cf.pos}
-                            </span>
-                          )}
-                          <span className="text-xs font-semibold text-slate-700">
-                            {cf.meaning_zh}
-                          </span>
-                        </div>
-                        <p className="text-xs text-slate-600 leading-relaxed">{cf.difference_zh}</p>
+                        {meaning && (
+                          <p className="text-xs font-medium text-sky-800/90">{meaning}</p>
+                        )}
+                        {exampleEn && (
+                          <p className="text-[11px] text-slate-500 italic leading-relaxed">
+                            {exampleEn}
+                          </p>
+                        )}
+                        {exampleZh && <p className="text-[11px] text-slate-400">{exampleZh}</p>}
                       </div>
                       <button
                         type="button"
                         onClick={(e) => {
                           e.stopPropagation();
-                          onSpeak(cf.word);
+                          onSpeak((exampleEn || phrase).replace(/\+\s*[A-Za-z/-]+/g, ''));
                         }}
-                        className="p-1 text-purple-400 hover:text-purple-700 rounded-lg hover:bg-white shrink-0"
+                        className="p-1.5 text-slate-400 hover:text-sky-600 rounded-lg hover:bg-white shrink-0"
+                        title="朗讀搭配詞"
                       >
                         <Volume2 className="w-3.5 h-3.5" />
                       </button>
                     </div>
-                  ))}
-                </div>
-              </div>
-            )}
-          </section>
-        )}
-
-        {/* 4. 核心文法、介系詞變化對照、動詞片語拆合規則 */}
-        {((entry.grammar_usage && entry.grammar_usage.length > 0) ||
-          (entry.preposition_matrix && entry.preposition_matrix.length > 0) ||
-          Boolean(entry.phrasal_separability) ||
-          (entry.usage_notes && entry.usage_notes.length > 0)) && (
-          <section className="space-y-4">
-            <div className="flex items-center justify-between gap-2">
-              <h3 className="text-sm font-bold text-slate-800 flex items-center gap-2">
-                <span className="w-5 h-5 rounded-md bg-amber-100/90 text-amber-800 text-xs inline-flex items-center justify-center">
-                  4
-                </span>
-                核心文法、介系詞變化與片語拆合 (Grammar & Usage)
-              </h3>
-              {entry.grammar_usage && (
-                <span className="text-[11px] text-slate-400 shrink-0">
-                  共 {entry.grammar_usage.length} 條考點
-                </span>
-              )}
-            </div>
-
-            {/* 4A. 介系詞變化對照表 */}
-            {entry.preposition_matrix && entry.preposition_matrix.length > 0 && (
-              <div className="p-4 rounded-2xl bg-sky-50/55 border border-sky-200/80 space-y-3">
-                <div className="flex items-center justify-between gap-2">
-                  <p className="text-xs font-bold text-sky-900">
-                    介系詞變化對照表 (Preposition Matrix)
-                  </p>
-                  <span className="px-2 py-0.5 rounded-full bg-sky-600 text-white text-[10px] font-bold">
-                    克漏字高頻陷阱
-                  </span>
-                </div>
-                <div className="space-y-2">
-                  {entry.preposition_matrix.map((prep, idx) => (
-                    <div
-                      key={idx}
-                      className="p-3 rounded-xl bg-white border border-sky-100 space-y-1.5"
-                    >
-                      <div className="flex flex-wrap items-center justify-between gap-2">
-                        <div className="flex flex-wrap items-center gap-2">
-                          <span className="px-2.5 py-0.5 rounded-lg bg-sky-100/80 text-sky-900 font-mono text-xs font-bold">
-                            {prep.pattern}
-                          </span>
-                          {prep.object_type && (
-                            <span className="px-2 py-0.5 rounded bg-slate-100 text-slate-600 text-[10px] font-semibold">
-                              {prep.object_type}
-                            </span>
-                          )}
-                          <span className="text-xs font-bold text-slate-800">
-                            {prep.meaning_zh}
-                          </span>
-                        </div>
-                        <button
-                          type="button"
-                          onClick={() => onSpeak(prep.example_en)}
-                          className="p-1 text-slate-400 hover:text-sky-600 rounded-lg hover:bg-sky-50 shrink-0"
-                          title="朗讀例句"
-                        >
-                          <Volume2 className="w-3.5 h-3.5" />
-                        </button>
-                      </div>
-                      <p className="text-xs text-slate-700 leading-relaxed">{prep.example_en}</p>
-                      <p className="text-[11px] text-slate-500">{prep.example_zh}</p>
-                    </div>
-                  ))}
-                </div>
-              </div>
-            )}
-
-            {/* 4B. 動詞片語拆合規則 */}
-            {entry.phrasal_separability && (
-              <div className="p-4 rounded-2xl bg-violet-50/55 border border-violet-200/80 space-y-3">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <p className="text-xs font-bold text-violet-950">
-                    動詞片語拆合規則 (Separability & Pronoun Order)
-                  </p>
-                  <span className="px-2.5 py-0.5 rounded-full bg-violet-600 text-white text-[10px] font-bold">
-                    {entry.phrasal_separability.type}
-                  </span>
-                </div>
-
-                <p className="text-xs sm:text-sm text-slate-700 leading-relaxed font-medium">
-                  {entry.phrasal_separability.summary_zh}
-                </p>
-
-                {entry.phrasal_separability.noun_examples &&
-                  entry.phrasal_separability.noun_examples.length > 0 && (
-                    <div className="flex flex-wrap items-center gap-1.5 text-xs">
-                      <span className="font-semibold text-violet-900">名詞受詞：</span>
-                      {entry.phrasal_separability.noun_examples.map((ex, i) => (
-                        <span
-                          key={i}
-                          className="px-2.5 py-1 rounded-lg bg-white border border-violet-200/70 font-mono text-slate-800"
-                        >
-                          {ex}
-                        </span>
-                      ))}
-                    </div>
-                  )}
-
-                {(entry.phrasal_separability.pronoun_good ||
-                  entry.phrasal_separability.pronoun_bad) && (
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
-                    {entry.phrasal_separability.pronoun_good && (
-                      <div className="px-3 py-2 rounded-xl bg-teal-50/90 border border-teal-200 text-teal-900 flex items-center justify-between gap-2">
-                        <span>
-                          <strong className="mr-1">✅ 代名詞正確：</strong>
-                          <span className="font-mono font-semibold">
-                            {entry.phrasal_separability.pronoun_good}
-                          </span>
-                        </span>
-                        <button
-                          type="button"
-                          onClick={() => onSpeak(entry.phrasal_separability!.pronoun_good!)}
-                          className="text-teal-600 hover:text-teal-800 shrink-0"
-                        >
-                          <Volume2 className="w-3.5 h-3.5" />
-                        </button>
-                      </div>
-                    )}
-                    {entry.phrasal_separability.pronoun_bad && (
-                      <div className="px-3 py-2 rounded-xl bg-rose-50/90 border border-rose-200 text-rose-800">
-                        <strong className="mr-1">❌ 絕對禁止：</strong>
-                        <span className="font-mono line-through opacity-85">
-                          {entry.phrasal_separability.pronoun_bad}
-                        </span>
-                      </div>
-                    )}
-                  </div>
-                )}
-
-                {entry.phrasal_separability.passive_note && (
-                  <p className="text-xs text-violet-900/90 bg-white/80 px-3 py-2 rounded-xl border border-violet-100">
-                    <strong>語態提醒：</strong>
-                    {entry.phrasal_separability.passive_note}
-                  </p>
-                )}
-              </div>
-            )}
-
-            {/* 4C. 詳細文法與常見誤區 */}
-            {entry.grammar_usage && entry.grammar_usage.length > 0 && (
-              <div className="space-y-2.5">
-                {entry.grammar_usage.map((item, i) => {
-                  if (typeof item === 'string') {
-                    return (
-                      <div
-                        key={i}
-                        className="p-3.5 rounded-2xl bg-amber-50/50 border border-amber-200/75 text-xs sm:text-sm text-slate-800 leading-relaxed flex items-start gap-2.5"
-                      >
-                        <span className="w-5 h-5 rounded-full bg-amber-200/70 text-amber-900 text-[11px] font-bold inline-flex items-center justify-center shrink-0 mt-0.5">
-                          {i + 1}
-                        </span>
-                        <span>{item}</span>
-                      </div>
-                    );
-                  }
-
-                  return (
-                    <div
-                      key={i}
-                      className="p-4 rounded-2xl bg-amber-50/45 border border-amber-200/75 space-y-2.5"
-                    >
-                      <div className="flex items-start gap-2.5">
-                        <span className="w-5 h-5 rounded-full bg-amber-200/80 text-amber-900 text-[11px] font-bold inline-flex items-center justify-center shrink-0 mt-0.5">
-                          {i + 1}
-                        </span>
-                        <div className="space-y-1.5 flex-1 min-w-0">
-                          <div className="flex flex-wrap items-center gap-2">
-                            {item.tag && (
-                              <span className="px-2 py-0.5 rounded-md bg-amber-100 text-amber-900 text-[11px] font-bold">
-                                {item.tag}
-                              </span>
-                            )}
-                            {item.pattern && (
-                              <span className="px-2.5 py-0.5 rounded-md bg-white border border-amber-200 font-mono text-[11px] font-semibold text-slate-700">
-                                {item.pattern}
-                              </span>
-                            )}
-                          </div>
-                          <p className="text-xs sm:text-sm text-slate-800 leading-relaxed font-medium">
-                            {item.rule}
-                          </p>
-                        </div>
-                      </div>
-
-                      {(item.bad_example || item.good_example) && (
-                        <div className="pl-7 space-y-1.5 text-xs">
-                          {item.bad_example && (
-                            <p className="px-3 py-1.5 rounded-xl bg-rose-50/85 border border-rose-200/70 text-rose-800">
-                              <span className="font-bold mr-1">❌ 誤用：</span>
-                              <span className="line-through opacity-85">{item.bad_example}</span>
-                            </p>
-                          )}
-                          {item.good_example && (
-                            <p className="px-3 py-1.5 rounded-xl bg-teal-50/85 border border-teal-200/70 text-teal-900 flex items-center justify-between gap-2">
-                              <span>
-                                <span className="font-bold mr-1">✅ 正確：</span>
-                                {item.good_example}
-                              </span>
-                              <button
-                                type="button"
-                                onClick={() => onSpeak(item.good_example!)}
-                                className="text-teal-600 hover:text-teal-800 shrink-0"
-                              >
-                                <Volume2 className="w-3.5 h-3.5" />
-                              </button>
-                            </p>
-                          )}
-                        </div>
-                      )}
-                    </div>
                   );
                 })}
               </div>
-            )}
+            </section>
+          )
+        )}
 
-            {/* 4D. 語用與寫作避坑提醒 */}
-            {entry.usage_notes && entry.usage_notes.length > 0 && (
-              <div className="p-4 rounded-2xl bg-indigo-50/45 border border-indigo-200/65 space-y-2">
-                <p className="text-xs font-bold text-indigo-900">語用與寫作避坑提醒：</p>
-                <ul className="space-y-1.5">
-                  {entry.usage_notes.map((note, i) => (
-                    <li
-                      key={i}
-                      className="text-xs sm:text-sm text-slate-700 leading-relaxed flex items-start gap-2"
-                    >
-                      <span className="w-1.5 h-1.5 rounded-full bg-indigo-500 mt-2 shrink-0" />
-                      <span>{note}</span>
-                    </li>
-                  ))}
-                </ul>
-              </div>
-            )}
-
-            {/* 一鍵二次擴充按鈕 */}
-            {onExpandMore && (
-              <button
-                type="button"
-                disabled={expanding}
-                onClick={() => onExpandMore(entry)}
-                className="w-full py-2.5 px-4 rounded-2xl bg-[#F5F9FC] hover:bg-sky-50 border border-sky-200/80 text-sky-700 text-xs sm:text-sm font-medium inline-flex items-center justify-center gap-1.5 disabled:opacity-50 transition"
-              >
-                {expanding ? (
-                  <>
-                    <Loader2 className="w-4 h-4 animate-spin" /> 正在請 AI 補充更多搭配詞・同反義字・介系詞與文法...
-                  </>
-                ) : (
-                  <>
-                    <Plus className="w-4 h-4" /> 再補充更多搭配詞・同反義詞・介系詞與文法考點
-                  </>
-                )}
-              </button>
-            )}
+        {/* 3. 同意字、反義字與易混淆字（載入中顯示骨架屏） */}
+        {detailsLoading &&
+        (!entry.synonyms || entry.synonyms.length === 0) &&
+        (!entry.antonyms || entry.antonyms.length === 0) ? (
+          <section className="space-y-3">
+            <h3 className="text-sm font-bold text-slate-800 flex items-center gap-2">
+              <span className="w-5 h-5 rounded-md bg-teal-50 text-teal-700 text-xs inline-flex items-center justify-center">
+                3
+              </span>
+              同意字、反義字與易混淆字辨析
+              <span className="text-xs font-normal text-teal-600 flex items-center gap-1 ml-1">
+                <Loader2 className="w-3 h-3 animate-spin" /> 整理中...
+              </span>
+            </h3>
+            <div className="space-y-2 animate-pulse">
+              <div className="h-16 rounded-2xl bg-teal-50/50 border border-teal-100" />
+              <div className="h-16 rounded-2xl bg-teal-50/50 border border-teal-100" />
+            </div>
           </section>
+        ) : (
+          ((entry.synonyms && entry.synonyms.length > 0) ||
+            (entry.antonyms && entry.antonyms.length > 0) ||
+            (entry.confusables && entry.confusables.length > 0)) && (
+            <section className="space-y-4">
+              <h3 className="text-sm font-bold text-slate-800 flex items-center gap-2">
+                <span className="w-5 h-5 rounded-md bg-teal-50 text-teal-700 text-xs inline-flex items-center justify-center">
+                  3
+                </span>
+                同意字、反義字與易混淆字辨析 (Synonyms & Antonyms)
+              </h3>
+
+              {entry.synonyms && entry.synonyms.length > 0 && (
+                <div className="space-y-2.5">
+                  <p className="text-xs font-semibold text-teal-700">
+                    同意替換字 (Synonyms · 共 {entry.synonyms.length} 個，作文／閱讀加分)：
+                  </p>
+                  <div className="space-y-2.5">
+                    {entry.synonyms.map((syn, i) => (
+                      <div
+                        key={i}
+                        className="p-3.5 rounded-2xl bg-teal-50/45 hover:bg-teal-50/80 border border-teal-200/65 text-sm transition space-y-1.5"
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <div className="flex items-center gap-2 flex-wrap">
+                            <button
+                              type="button"
+                              onMouseEnter={() => onPrefetch(syn.word)}
+                              onClick={() => onLookup(syn.word)}
+                              className="font-extrabold text-teal-800 hover:text-teal-600 inline-flex items-center gap-0.5"
+                            >
+                              {syn.word}
+                              <ArrowUpRight className="w-3.5 h-3.5 opacity-60" />
+                            </button>
+                            {syn.pos && (
+                              <span className="text-xs text-teal-700/80 font-medium">{syn.pos}</span>
+                            )}
+                            {syn.level && (
+                              <span className="px-1.5 py-0.5 rounded bg-white text-teal-700 border border-teal-200 text-[10px] font-bold">
+                                {syn.level}
+                              </span>
+                            )}
+                            {syn.register && (
+                              <span className="px-2 py-0.5 rounded bg-teal-100/70 text-teal-800 text-[10px] font-semibold">
+                                {syn.register}
+                              </span>
+                            )}
+                            {syn.meaning_zh && (
+                              <span className="px-2 py-0.5 rounded-md bg-white text-teal-900 text-xs font-semibold border border-teal-100">
+                                {syn.meaning_zh}
+                              </span>
+                            )}
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => onSpeak(syn.word)}
+                            className="p-1 text-teal-600/70 hover:text-teal-700 rounded-lg hover:bg-white/80"
+                          >
+                            <Volume2 className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                        <p className="text-slate-700 text-xs sm:text-sm leading-relaxed">
+                          {syn.nuance}
+                        </p>
+                        {syn.example_en && (
+                          <p className="text-xs text-teal-900/75 italic bg-white/75 px-2.5 py-1.5 rounded-xl border border-teal-100 flex items-center justify-between gap-2">
+                            <span>例：{syn.example_en}</span>
+                            <button
+                              type="button"
+                              onClick={() => onSpeak(syn.example_en!)}
+                              className="text-teal-600 hover:text-teal-800 shrink-0"
+                            >
+                              <Volume2 className="w-3 h-3" />
+                            </button>
+                          </p>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {entry.antonyms && entry.antonyms.length > 0 && (
+                <div className="space-y-2.5 pt-1">
+                  <p className="text-xs font-semibold text-rose-700">
+                    反義字對照 (Antonyms · 共 {entry.antonyms.length} 個)：
+                  </p>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                    {entry.antonyms.map((ant, i) => (
+                      <div
+                        key={i}
+                        onMouseEnter={() => onPrefetch(ant.word)}
+                        onClick={() => onLookup(ant.word)}
+                        className="p-3.5 rounded-2xl bg-rose-50/50 hover:bg-rose-50 border border-rose-200/70 hover:border-rose-300 cursor-pointer transition space-y-1"
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <div className="flex items-center gap-1.5 flex-wrap">
+                            <span className="font-bold text-sm text-rose-900 inline-flex items-center gap-0.5">
+                              {ant.word}
+                              <ArrowUpRight className="w-3 h-3 opacity-60" />
+                            </span>
+                            {ant.level && (
+                              <span className="px-1.5 py-0.5 rounded bg-white text-rose-700 border border-rose-200 text-[10px] font-bold">
+                                {ant.level}
+                              </span>
+                            )}
+                            {ant.meaning_zh && (
+                              <span className="text-xs text-rose-700 font-semibold">
+                                {ant.meaning_zh}
+                              </span>
+                            )}
+                          </div>
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              onSpeak(ant.word);
+                            }}
+                            className="p-1 text-rose-400 hover:text-rose-700 rounded-lg hover:bg-white/80"
+                          >
+                            <Volume2 className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                        {ant.nuance && (
+                          <p className="text-xs text-slate-600 leading-relaxed">{ant.nuance}</p>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {entry.confusables && entry.confusables.length > 0 && (
+                <div className="space-y-2 pt-1">
+                  <p className="text-xs font-semibold text-purple-700">
+                    形近／易混淆字辨析 (Confusables)：
+                  </p>
+                  <div className="space-y-2">
+                    {entry.confusables.map((cf, i) => (
+                      <div
+                        key={i}
+                        onMouseEnter={() => onPrefetch(cf.word)}
+                        onClick={() => onLookup(cf.word)}
+                        className="p-3.5 rounded-2xl bg-purple-50/45 hover:bg-purple-50/80 border border-purple-200/65 cursor-pointer transition flex items-start justify-between gap-2"
+                      >
+                        <div className="space-y-1">
+                          <div className="flex items-center gap-2 flex-wrap">
+                            <span className="font-bold text-sm text-purple-900 inline-flex items-center gap-0.5">
+                              {cf.word}
+                              <ArrowUpRight className="w-3 h-3 opacity-60" />
+                            </span>
+                            {cf.pos && (
+                              <span className="px-1.5 py-0.5 rounded bg-purple-100 text-purple-800 text-[10px] font-bold">
+                                {cf.pos}
+                              </span>
+                            )}
+                            <span className="text-xs font-semibold text-slate-700">
+                              {cf.meaning_zh}
+                            </span>
+                          </div>
+                          <p className="text-xs text-slate-600 leading-relaxed">
+                            {cf.difference_zh}
+                          </p>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            onSpeak(cf.word);
+                          }}
+                          className="p-1 text-purple-400 hover:text-purple-700 rounded-lg hover:bg-white shrink-0"
+                        >
+                          <Volume2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </section>
+          )
+        )}
+
+        {/* 4. 核心文法、介系詞變化對照、動詞片語拆合規則 */}
+        {detailsLoading &&
+        (!entry.grammar_usage || entry.grammar_usage.length === 0) &&
+        (!entry.preposition_matrix || entry.preposition_matrix.length === 0) ? (
+          <section className="space-y-3">
+            <h3 className="text-sm font-bold text-slate-800 flex items-center gap-2">
+              <span className="w-5 h-5 rounded-md bg-amber-100/90 text-amber-800 text-xs inline-flex items-center justify-center">
+                4
+              </span>
+              核心文法、介系詞變化與片語拆合
+              <span className="text-xs font-normal text-amber-700 flex items-center gap-1 ml-1">
+                <Loader2 className="w-3 h-3 animate-spin" /> 分析考點中...
+              </span>
+            </h3>
+            <div className="space-y-2 animate-pulse">
+              <div className="h-24 rounded-2xl bg-amber-50/50 border border-amber-100" />
+              <div className="h-20 rounded-2xl bg-amber-50/50 border border-amber-100" />
+            </div>
+          </section>
+        ) : (
+          ((entry.grammar_usage && entry.grammar_usage.length > 0) ||
+            (entry.preposition_matrix && entry.preposition_matrix.length > 0) ||
+            Boolean(entry.phrasal_separability) ||
+            (entry.usage_notes && entry.usage_notes.length > 0)) && (
+            <section className="space-y-4">
+              <div className="flex items-center justify-between gap-2">
+                <h3 className="text-sm font-bold text-slate-800 flex items-center gap-2">
+                  <span className="w-5 h-5 rounded-md bg-amber-100/90 text-amber-800 text-xs inline-flex items-center justify-center">
+                    4
+                  </span>
+                  核心文法、介系詞變化與片語拆合 (Grammar & Usage)
+                </h3>
+                {entry.grammar_usage && (
+                  <span className="text-[11px] text-slate-400 shrink-0">
+                    共 {entry.grammar_usage.length} 條考點
+                  </span>
+                )}
+              </div>
+
+              {entry.preposition_matrix && entry.preposition_matrix.length > 0 && (
+                <div className="p-4 rounded-2xl bg-sky-50/55 border border-sky-200/80 space-y-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <p className="text-xs font-bold text-sky-900">
+                      介系詞變化對照表 (Preposition Matrix)
+                    </p>
+                    <span className="px-2 py-0.5 rounded-full bg-sky-600 text-white text-[10px] font-bold">
+                      克漏字高頻陷阱
+                    </span>
+                  </div>
+                  <div className="space-y-2">
+                    {entry.preposition_matrix.map((prep, idx) => (
+                      <div
+                        key={idx}
+                        className="p-3 rounded-xl bg-white border border-sky-100 space-y-1.5"
+                      >
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="px-2.5 py-0.5 rounded-lg bg-sky-100/80 text-sky-900 font-mono text-xs font-bold">
+                              {prep.pattern}
+                            </span>
+                            {prep.object_type && (
+                              <span className="px-2 py-0.5 rounded bg-slate-100 text-slate-600 text-[10px] font-semibold">
+                                {prep.object_type}
+                              </span>
+                            )}
+                            <span className="text-xs font-bold text-slate-800">
+                              {prep.meaning_zh}
+                            </span>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => onSpeak(prep.example_en)}
+                            className="p-1 text-slate-400 hover:text-sky-600 rounded-lg hover:bg-sky-50 shrink-0"
+                            title="朗讀例句"
+                          >
+                            <Volume2 className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                        <p className="text-xs text-slate-700 leading-relaxed">{prep.example_en}</p>
+                        <p className="text-[11px] text-slate-500">{prep.example_zh}</p>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {entry.phrasal_separability && (
+                <div className="p-4 rounded-2xl bg-violet-50/55 border border-violet-200/80 space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <p className="text-xs font-bold text-violet-950">
+                      動詞片語拆合規則 (Separability & Pronoun Order)
+                    </p>
+                    <span className="px-2.5 py-0.5 rounded-full bg-violet-600 text-white text-[10px] font-bold">
+                      {entry.phrasal_separability.type}
+                    </span>
+                  </div>
+
+                  <p className="text-xs sm:text-sm text-slate-700 leading-relaxed font-medium">
+                    {entry.phrasal_separability.summary_zh}
+                  </p>
+
+                  {entry.phrasal_separability.noun_examples &&
+                    entry.phrasal_separability.noun_examples.length > 0 && (
+                      <div className="flex flex-wrap items-center gap-1.5 text-xs">
+                        <span className="font-semibold text-violet-900">名詞受詞：</span>
+                        {entry.phrasal_separability.noun_examples.map((ex, i) => (
+                          <span
+                            key={i}
+                            className="px-2.5 py-1 rounded-lg bg-white border border-violet-200/70 font-mono text-slate-800"
+                          >
+                            {ex}
+                          </span>
+                        ))}
+                      </div>
+                    )}
+
+                  {(entry.phrasal_separability.pronoun_good ||
+                    entry.phrasal_separability.pronoun_bad) && (
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
+                      {entry.phrasal_separability.pronoun_good && (
+                        <div className="px-3 py-2 rounded-xl bg-teal-50/90 border border-teal-200 text-teal-900 flex items-center justify-between gap-2">
+                          <span>
+                            <strong className="mr-1">✅ 代名詞正確：</strong>
+                            <span className="font-mono font-semibold">
+                              {entry.phrasal_separability.pronoun_good}
+                            </span>
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => onSpeak(entry.phrasal_separability!.pronoun_good!)}
+                            className="text-teal-600 hover:text-teal-800 shrink-0"
+                          >
+                            <Volume2 className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      )}
+                      {entry.phrasal_separability.pronoun_bad && (
+                        <div className="px-3 py-2 rounded-xl bg-rose-50/90 border border-rose-200 text-rose-800">
+                          <strong className="mr-1">❌ 絕對禁止：</strong>
+                          <span className="font-mono line-through opacity-85">
+                            {entry.phrasal_separability.pronoun_bad}
+                          </span>
+                        </div>
+                      )}
+                    </div>
+                  )}
+
+                  {entry.phrasal_separability.passive_note && (
+                    <p className="text-xs text-violet-900/90 bg-white/80 px-3 py-2 rounded-xl border border-violet-100">
+                      <strong>語態提醒：</strong>
+                      {entry.phrasal_separability.passive_note}
+                    </p>
+                  )}
+                </div>
+              )}
+
+              {entry.grammar_usage && entry.grammar_usage.length > 0 && (
+                <div className="space-y-2.5">
+                  {entry.grammar_usage.map((item, i) => {
+                    if (typeof item === 'string') {
+                      return (
+                        <div
+                          key={i}
+                          className="p-3.5 rounded-2xl bg-amber-50/50 border border-amber-200/75 text-xs sm:text-sm text-slate-800 leading-relaxed flex items-start gap-2.5"
+                        >
+                          <span className="w-5 h-5 rounded-full bg-amber-200/70 text-amber-900 text-[11px] font-bold inline-flex items-center justify-center shrink-0 mt-0.5">
+                            {i + 1}
+                          </span>
+                          <span>{item}</span>
+                        </div>
+                      );
+                    }
+
+                    return (
+                      <div
+                        key={i}
+                        className="p-4 rounded-2xl bg-amber-50/45 border border-amber-200/75 space-y-2.5"
+                      >
+                        <div className="flex items-start gap-2.5">
+                          <span className="w-5 h-5 rounded-full bg-amber-200/80 text-amber-900 text-[11px] font-bold inline-flex items-center justify-center shrink-0 mt-0.5">
+                            {i + 1}
+                          </span>
+                          <div className="space-y-1.5 flex-1 min-w-0">
+                            <div className="flex flex-wrap items-center gap-2">
+                              {item.tag && (
+                                <span className="px-2 py-0.5 rounded-md bg-amber-100 text-amber-900 text-[11px] font-bold">
+                                  {item.tag}
+                                </span>
+                              )}
+                              {item.pattern && (
+                                <span className="px-2.5 py-0.5 rounded-md bg-white border border-amber-200 font-mono text-[11px] font-semibold text-slate-700">
+                                  {item.pattern}
+                                </span>
+                              )}
+                            </div>
+                            <p className="text-xs sm:text-sm text-slate-800 leading-relaxed font-medium">
+                              {item.rule}
+                            </p>
+                          </div>
+                        </div>
+
+                        {(item.bad_example || item.good_example) && (
+                          <div className="pl-7 space-y-1.5 text-xs">
+                            {item.bad_example && (
+                              <p className="px-3 py-1.5 rounded-xl bg-rose-50/85 border border-rose-200/70 text-rose-800">
+                                <span className="font-bold mr-1">❌ 誤用：</span>
+                                <span className="line-through opacity-85">{item.bad_example}</span>
+                              </p>
+                            )}
+                            {item.good_example && (
+                              <p className="px-3 py-1.5 rounded-xl bg-teal-50/85 border border-teal-200/70 text-teal-900 flex items-center justify-between gap-2">
+                                <span>
+                                  <span className="font-bold mr-1">✅ 正確：</span>
+                                  {item.good_example}
+                                </span>
+                                <button
+                                  type="button"
+                                  onClick={() => onSpeak(item.good_example!)}
+                                  className="text-teal-600 hover:text-teal-800 shrink-0"
+                                >
+                                  <Volume2 className="w-3.5 h-3.5" />
+                                </button>
+                              </p>
+                            )}
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+
+              {entry.usage_notes && entry.usage_notes.length > 0 && (
+                <div className="p-4 rounded-2xl bg-indigo-50/45 border border-indigo-200/65 space-y-2">
+                  <p className="text-xs font-bold text-indigo-900">語用與寫作避坑提醒：</p>
+                  <ul className="space-y-1.5">
+                    {entry.usage_notes.map((note, i) => (
+                      <li
+                        key={i}
+                        className="text-xs sm:text-sm text-slate-700 leading-relaxed flex items-start gap-2"
+                      >
+                        <span className="w-1.5 h-1.5 rounded-full bg-indigo-500 mt-2 shrink-0" />
+                        <span>{note}</span>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+
+              {!detailsLoading && !detailsError && onExpandMore && (
+                <button
+                  type="button"
+                  disabled={expanding}
+                  onClick={() => onExpandMore(entry)}
+                  className="w-full py-2.5 px-4 rounded-2xl bg-[#F5F9FC] hover:bg-sky-50 border border-sky-200/80 text-sky-700 text-xs sm:text-sm font-medium inline-flex items-center justify-center gap-1.5 disabled:opacity-50 transition"
+                >
+                  {expanding ? (
+                    <>
+                      <Loader2 className="w-4 h-4 animate-spin" /> 正在請 AI 補充更多搭配詞・同反義字・介系詞與文法...
+                    </>
+                  ) : (
+                    <>
+                      <Plus className="w-4 h-4" /> 再補充更多搭配詞・同反義詞・介系詞與文法考點
+                    </>
+                  )}
+                </button>
+              )}
+            </section>
+          )
         )}
 
         {/* 5. 學測級例句與隨堂驗收 */}
