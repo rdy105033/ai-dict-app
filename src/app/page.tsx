@@ -1,3 +1,4 @@
+
 'use client';
 
 import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
@@ -14,13 +15,6 @@ import {
   type ConfusableGroup,
   type ConfusableQuizQuestion,
 } from '@/data/confusables';
-import WordDetailCard, {
-  type WordEntry,
-  getPhonetic,
-  getExamples,
-  getGrammarSummary,
-  isLegacyThinEntry,
-} from '@/components/WordDetailCard';
 import WordDetailCard, {
   type WordEntry,
   type ExampleSentence,
@@ -322,8 +316,8 @@ export default function DictionaryApp() {
   const [currentEntry, setCurrentEntry] = useState<WordEntry | null>(null);
   const [detailsLoading, setDetailsLoading] = useState(false);
   const [detailsError, setDetailsError] = useState('');
-  const activeLookupIdRef = useRef(0);
   const [expandingEntry, setExpandingEntry] = useState(false);
+
   const [cache, setCache] = useState<Record<string, WordEntry>>({});
   const [history, setHistory] = useState<string[]>([]);
   const [deck, setDeck] = useState<Record<string, FlashcardItem>>({});
@@ -332,15 +326,14 @@ export default function DictionaryApp() {
   const cacheRef = useRef<Record<string, WordEntry>>({});
   const inflightLookupRef = useRef<Map<string, Promise<WordEntry>>>(new Map());
   const prefetchedSetRef = useRef<Set<string>>(new Set());
+  const activeLookupIdRef = useRef(0);
 
   useEffect(() => {
     cacheRef.current = cache;
   }, [cache]);
 
   useEffect(() => {
-    const timer = setInterval(() => {
-      setNowTick(Date.now());
-    }, 15000);
+    const timer = setInterval(() => setNowTick(Date.now()), 15000);
     return () => clearInterval(timer);
   }, []);
 
@@ -424,9 +417,7 @@ export default function DictionaryApp() {
   const triggerToast = useCallback((msg: string) => {
     setToast(msg);
     if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
-    toastTimerRef.current = setTimeout(() => {
-      setToast(null);
-    }, 2600);
+    toastTimerRef.current = setTimeout(() => setToast(null), 2600);
   }, []);
 
   useEffect(() => {
@@ -517,6 +508,7 @@ export default function DictionaryApp() {
     };
   }, [stopCommutePlayer]);
 
+  // 單次完整查詢（用於預載與批量背景補齊）
   const fetchWordEntry = useCallback(
     async (rawWord: string, force = false): Promise<WordEntry> => {
       const cleaned = rawWord.replace(/\+\s*[A-Za-z/-]+/g, '').trim();
@@ -528,16 +520,14 @@ export default function DictionaryApp() {
 
       const inflightKey = force ? `force:${normalized}` : normalized;
       const existingPromise = inflightLookupRef.current.get(inflightKey);
-      if (existingPromise) {
-        return existingPromise;
-      }
+      if (existingPromise) return existingPromise;
 
       const promise = (async () => {
         try {
           const res = await fetch('/api/lookup', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ word: normalized, force }),
+            body: JSON.stringify({ word: normalized, mode: 'full', force }),
           });
           const data = await res.json();
           if (!res.ok) throw new Error(data.error || '查詢發生錯誤');
@@ -546,11 +536,7 @@ export default function DictionaryApp() {
           const canonicalKey = entry.word.toLowerCase();
 
           setCache((prev) => {
-            const next = {
-              ...prev,
-              [normalized]: entry,
-              [canonicalKey]: entry,
-            };
+            const next = { ...prev, [normalized]: entry, [canonicalKey]: entry };
             cacheRef.current = next;
             safeSetStorage(CACHE_KEY, JSON.stringify(next));
             return next;
@@ -563,10 +549,7 @@ export default function DictionaryApp() {
                 ? normalized
                 : null;
             if (!targetKey) return prev;
-            const next = {
-              ...prev,
-              [targetKey]: { ...prev[targetKey], entry },
-            };
+            const next = { ...prev, [targetKey]: { ...prev[targetKey], entry } };
             safeSetStorage(DECK_KEY, JSON.stringify(next));
             return next;
           });
@@ -606,10 +589,7 @@ export default function DictionaryApp() {
     if (!/^[a-zA-Z][a-zA-Z\s-]{2,26}$/.test(trimmed)) return;
     if (cacheRef.current[trimmed.toLowerCase()]) return;
 
-    const timer = setTimeout(() => {
-      prefetchWord(trimmed);
-    }, 450);
-
+    const timer = setTimeout(() => prefetchWord(trimmed), 450);
     return () => clearTimeout(timer);
   }, [query, tab, prefetchWord]);
 
@@ -852,28 +832,168 @@ export default function DictionaryApp() {
     });
   };
 
-const runDetailsStage = useCallback(
-  async (lookupWord: string, baseEntry: WordEntry, lookupId: number, force = false) => {
-    setDetailsLoading(true);
-    setDetailsError('');
-    try {
-      const res = await fetch('/api/lookup', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ word: lookupWord, mode: 'details', force }),
-      });
-      const detailsData = await res.json();
-      if (!res.ok) throw new Error(detailsData.error || '進階資料載入失敗');
+  // 第二軌單獨重試／補齊函式
+  const runDetailsStage = useCallback(
+    async (lookupWord: string, baseEntry: WordEntry, lookupId: number, force = false) => {
+      setDetailsLoading(true);
+      setDetailsError('');
+      try {
+        const res = await fetch('/api/lookup', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ word: lookupWord, mode: 'details', force }),
+        });
+        const detailsData = await res.json();
+        if (!res.ok) throw new Error(detailsData.error || '進階資料載入失敗');
 
-      const merged = mergeQuickAndDetails(baseEntry, detailsData as Partial<WordEntry>);
+        const merged = mergeQuickAndDetails(baseEntry, detailsData as Partial<WordEntry>);
+        const canonicalKey = merged.word.toLowerCase();
+
+        setCache((prev) => {
+          const next = {
+            ...prev,
+            [lookupWord.toLowerCase()]: merged,
+            [canonicalKey]: merged,
+          };
+          cacheRef.current = next;
+          safeSetStorage(CACHE_KEY, JSON.stringify(next));
+          return next;
+        });
+
+        setDeck((prev) => {
+          const targetKey = prev[canonicalKey]
+            ? canonicalKey
+            : prev[lookupWord.toLowerCase()]
+              ? lookupWord.toLowerCase()
+              : null;
+          if (!targetKey) return prev;
+          const next = { ...prev, [targetKey]: { ...prev[targetKey], entry: merged } };
+          safeSetStorage(DECK_KEY, JSON.stringify(next));
+          return next;
+        });
+
+        if (lookupId === activeLookupIdRef.current) {
+          setCurrentEntry(merged);
+        }
+      } catch (err) {
+        if (lookupId === activeLookupIdRef.current) {
+          setDetailsError(err instanceof Error ? err.message : '進階詳解載入失敗');
+        }
+      } finally {
+        if (lookupId === activeLookupIdRef.current) {
+          setDetailsLoading(false);
+        }
+      }
+    },
+    []
+  );
+
+  // 雙軌並行分段極速查詢
+  const executeLookup = async (rawWord: string, force = false) => {
+    const cleanedInput = rawWord.replace(/\+\s*[A-Za-z/-]+/g, '').trim();
+    const normalized = cleanedInput.toLowerCase();
+    if (!normalized) return;
+
+    const lookupId = ++activeLookupIdRef.current;
+    stopCommutePlayer();
+    setTab('dict');
+    setQuery(cleanedInput);
+    setError('');
+    setDetailsError('');
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+
+    const existingCached = cacheRef.current[normalized];
+    if (!force && existingCached) {
+      setCurrentEntry(existingCached);
+      updateHistory(existingCached.word.toLowerCase());
+      if (isLegacyThinEntry(existingCached)) {
+        void runDetailsStage(existingCached.word, existingCached, lookupId, false);
+      } else {
+        setDetailsLoading(false);
+      }
+      return;
+    }
+
+    const existingInflight = !force ? inflightLookupRef.current.get(normalized) : undefined;
+    if (existingInflight) {
+      setLoading(true);
+      setDetailsLoading(false);
+      try {
+        const data = await existingInflight;
+        if (lookupId === activeLookupIdRef.current) {
+          setCurrentEntry(data);
+          updateHistory(data.word.toLowerCase());
+        }
+      } catch (err) {
+        if (lookupId === activeLookupIdRef.current) {
+          setError(err instanceof Error ? err.message : '查詢失敗');
+        }
+      } finally {
+        if (lookupId === activeLookupIdRef.current) setLoading(false);
+      }
+      return;
+    }
+
+    setLoading(true);
+    setDetailsLoading(true);
+
+    const quickPromise = fetch('/api/lookup', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ word: normalized, mode: 'quick', force }),
+    }).then(async (res) => {
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || '查詢失敗');
+      return data as WordEntry & { _isFull?: boolean };
+    });
+
+    const detailsPromise = fetch('/api/lookup', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ word: normalized, mode: 'details', force }),
+    }).then(async (res) => {
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || '進階資料載入失敗');
+      return data as Partial<WordEntry>;
+    });
+
+    let quickEntry: (WordEntry & { _isFull?: boolean }) | null = null;
+
+    try {
+      quickEntry = await quickPromise;
+      if (lookupId === activeLookupIdRef.current) {
+        setCurrentEntry(quickEntry);
+        setLoading(false);
+        updateHistory(quickEntry.word.toLowerCase());
+      }
+
+      if (quickEntry._isFull) {
+        const canonicalKey = quickEntry.word.toLowerCase();
+        setCache((prev) => {
+          const next = { ...prev, [normalized]: quickEntry!, [canonicalKey]: quickEntry! };
+          cacheRef.current = next;
+          safeSetStorage(CACHE_KEY, JSON.stringify(next));
+          return next;
+        });
+        if (lookupId === activeLookupIdRef.current) setDetailsLoading(false);
+        return;
+      }
+    } catch (err) {
+      if (lookupId === activeLookupIdRef.current) {
+        setLoading(false);
+        setDetailsLoading(false);
+        setError(err instanceof Error ? err.message : '查詢失敗');
+      }
+      return;
+    }
+
+    try {
+      const detailsData = await detailsPromise;
+      const merged = mergeQuickAndDetails(quickEntry, detailsData);
       const canonicalKey = merged.word.toLowerCase();
 
       setCache((prev) => {
-        const next = {
-          ...prev,
-          [lookupWord.toLowerCase()]: merged,
-          [canonicalKey]: merged,
-        };
+        const next = { ...prev, [normalized]: merged, [canonicalKey]: merged };
         cacheRef.current = next;
         safeSetStorage(CACHE_KEY, JSON.stringify(next));
         return next;
@@ -882,8 +1002,8 @@ const runDetailsStage = useCallback(
       setDeck((prev) => {
         const targetKey = prev[canonicalKey]
           ? canonicalKey
-          : prev[lookupWord.toLowerCase()]
-            ? lookupWord.toLowerCase()
+          : prev[normalized]
+            ? normalized
             : null;
         if (!targetKey) return prev;
         const next = { ...prev, [targetKey]: { ...prev[targetKey], entry: merged } };
@@ -893,280 +1013,112 @@ const runDetailsStage = useCallback(
 
       if (lookupId === activeLookupIdRef.current) {
         setCurrentEntry(merged);
+        if (force) triggerToast(`已重新生成「${merged.word}」的完整詳解`);
       }
     } catch (err) {
       if (lookupId === activeLookupIdRef.current) {
-        setDetailsError(err instanceof Error ? err.message : '進階詳解載入失敗');
+        setDetailsError(err instanceof Error ? err.message : '進階資料載入失敗');
       }
     } finally {
-      if (lookupId === activeLookupIdRef.current) {
-        setDetailsLoading(false);
-      }
-    }
-  },
-  []
-);
-
-const executeLookup = async (rawWord: string, force = false) => {
-  const cleanedInput = rawWord.replace(/\+\s*[A-Za-z/-]+/g, '').trim();
-  const normalized = cleanedInput.toLowerCase();
-  if (!normalized) return;
-
-  const lookupId = ++activeLookupIdRef.current;
-  stopCommutePlayer();
-  setTab('dict');
-  setQuery(cleanedInput);
-  setError('');
-  setDetailsError('');
-  window.scrollTo({ top: 0, behavior: 'smooth' });
-
-  const existingCached = cacheRef.current[normalized];
-  if (!force && existingCached) {
-    setCurrentEntry(existingCached);
-    updateHistory(existingCached.word.toLowerCase());
-    if (isLegacyThinEntry(existingCached)) {
-      void runDetailsStage(existingCached.word, existingCached, lookupId, false);
-    } else {
-      setDetailsLoading(false);
-    }
-    return;
-  }
-
-  // 若滑鼠預載已經在抓取完整資料，直接等待它完成
-  const existingInflight = !force ? inflightLookupRef.current.get(normalized) : undefined;
-  if (existingInflight) {
-    setLoading(true);
-    setDetailsLoading(false);
-    try {
-      const data = await existingInflight;
-      if (lookupId === activeLookupIdRef.current) {
-        setCurrentEntry(data);
-        updateHistory(data.word.toLowerCase());
-      }
-    } catch (err) {
-      if (lookupId === activeLookupIdRef.current) {
-        setError(err instanceof Error ? err.message : '查詢失敗');
-      }
-    } finally {
-      if (lookupId === activeLookupIdRef.current) setLoading(false);
-    }
-    return;
-  }
-
-  // 雙軌並行：同時發射 quick 與 details！
-  setLoading(true);
-  setDetailsLoading(true);
-
-  const quickPromise = fetch('/api/lookup', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ word: normalized, mode: 'quick', force }),
-  }).then(async (res) => {
-    const data = await res.json();
-    if (!res.ok) throw new Error(data.error || '查詢失敗');
-    return data as WordEntry & { _isFull?: boolean };
-  });
-
-  const detailsPromise = fetch('/api/lookup', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ word: normalized, mode: 'details', force }),
-  }).then(async (res) => {
-    const data = await res.json();
-    if (!res.ok) throw new Error(data.error || '進階資料載入失敗');
-    return data as Partial<WordEntry>;
-  });
-
-  let quickEntry: (WordEntry & { _isFull?: boolean }) | null = null;
-
-  try {
-    quickEntry = await quickPromise;
-    if (lookupId === activeLookupIdRef.current) {
-      setCurrentEntry(quickEntry);
-      setLoading(false);
-      updateHistory(quickEntry.word.toLowerCase());
-    }
-
-    if (quickEntry._isFull) {
-      const canonicalKey = quickEntry.word.toLowerCase();
-      setCache((prev) => {
-        const next = { ...prev, [normalized]: quickEntry!, [canonicalKey]: quickEntry! };
-        cacheRef.current = next;
-        safeSetStorage(CACHE_KEY, JSON.stringify(next));
-        return next;
-      });
-      if (lookupId === activeLookupIdRef.current) {
-        setDetailsLoading(false);
-      }
-      return;
-    }
-  } catch (err) {
-    if (lookupId === activeLookupIdRef.current) {
-      setLoading(false);
-      setDetailsLoading(false);
-      setError(err instanceof Error ? err.message : '查詢失敗');
-    }
-    return;
-  }
-
-  try {
-    const detailsData = await detailsPromise;
-    const merged = mergeQuickAndDetails(quickEntry, detailsData);
-    const canonicalKey = merged.word.toLowerCase();
-
-    setCache((prev) => {
-      const next = { ...prev, [normalized]: merged, [canonicalKey]: merged };
-      cacheRef.current = next;
-      safeSetStorage(CACHE_KEY, JSON.stringify(next));
-      return next;
-    });
-
-    setDeck((prev) => {
-      const targetKey = prev[canonicalKey]
-        ? canonicalKey
-        : prev[normalized]
-          ? normalized
-          : null;
-      if (!targetKey) return prev;
-      const next = { ...prev, [targetKey]: { ...prev[targetKey], entry: merged } };
-      safeSetStorage(DECK_KEY, JSON.stringify(next));
-      return next;
-    });
-
-    if (lookupId === activeLookupIdRef.current) {
-      setCurrentEntry(merged);
-      if (force) triggerToast(`已重新生成「${merged.word}」的完整詳解`);
-    }
-  } catch (err) {
-    if (lookupId === activeLookupIdRef.current) {
-      setDetailsError(err instanceof Error ? err.message : '進階資料載入失敗');
-    }
-  } finally {
-    if (lookupId === activeLookupIdRef.current) {
-      setDetailsLoading(false);
-    }
-  }
-};
-
-    const existingCached = cacheRef.current[normalized];
-    if (!force && existingCached) {
-      setCurrentEntry(existingCached);
-      updateHistory(existingCached.word.toLowerCase());
-      return;
-    }
-
-    setLoading(true);
-    try {
-      const data = await fetchWordEntry(normalized, force);
-      setCurrentEntry(data);
-      updateHistory(data.word.toLowerCase());
-      if (force) {
-        triggerToast(`已生成「${data.word}」的完整高中詳解`);
-      }
-    } catch (err) {
-      setError(err instanceof Error ? err.message : '查詢失敗');
-    } finally {
-      setLoading(false);
+      if (lookupId === activeLookupIdRef.current) setDetailsLoading(false);
     }
   };
 
   const handleSearchSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    executeLookup(query);
+    void executeLookup(query);
   };
-  
-const handleExpandEntry = useCallback(
-  async (entry: WordEntry) => {
-    setExpandingEntry(true);
-    try {
-      const existing = {
-        collocations: (entry.collocations || []).map((c) =>
-          typeof c === 'string' ? c : c.phrase
-        ),
-        synonyms: (entry.synonyms || []).map((s) => s.word),
-        antonyms: (entry.antonyms || []).map((a) => a.word),
-        prepositions: (entry.preposition_matrix || []).map((p) => p.pattern),
-        grammar: (entry.grammar_usage || []).map((g) => getGrammarSummary(g)),
-      };
 
-      const res = await fetch('/api/lookup', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          word: entry.word,
-          mode: 'expand',
-          existing,
-        }),
-      });
-      const extra = await res.json();
-      if (!res.ok) throw new Error(extra.error || '擴充失敗');
+  // 一鍵二次擴充更多搭配詞・同反義詞・介系詞與文法
+  const handleExpandEntry = useCallback(
+    async (entry: WordEntry) => {
+      setExpandingEntry(true);
+      try {
+        const existing = {
+          collocations: (entry.collocations || []).map((c) =>
+            typeof c === 'string' ? c : c.phrase
+          ),
+          synonyms: (entry.synonyms || []).map((s) => s.word),
+          antonyms: (entry.antonyms || []).map((a) => a.word),
+          prepositions: (entry.preposition_matrix || []).map((p) => p.pattern),
+          grammar: (entry.grammar_usage || []).map((g) => getGrammarSummary(g)),
+        };
 
-      const dedupeByKey = <T,>(base: T[], incoming: T[], getKey: (item: T) => string) => {
-        const seen = new Set(base.map((i) => getKey(i).trim().toLowerCase()));
-        const result = [...base];
-        incoming.forEach((item) => {
-          const k = getKey(item).trim().toLowerCase();
-          if (k && !seen.has(k)) {
-            seen.add(k);
-            result.push(item);
-          }
+        const res = await fetch('/api/lookup', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ word: entry.word, mode: 'expand', existing }),
         });
-        return result;
-      };
+        const extra = await res.json();
+        if (!res.ok) throw new Error(extra.error || '擴充失敗');
 
-      const merged: WordEntry = {
-        ...entry,
-        collocations: dedupeByKey(
-          entry.collocations || [],
-          Array.isArray(extra.collocations) ? extra.collocations : [],
-          (c) => (typeof c === 'string' ? c : c.phrase)
-        ),
-        synonyms: dedupeByKey(
-          entry.synonyms || [],
-          Array.isArray(extra.synonyms) ? extra.synonyms : [],
-          (s) => s.word
-        ),
-        antonyms: dedupeByKey(
-          entry.antonyms || [],
-          Array.isArray(extra.antonyms) ? extra.antonyms : [],
-          (a) => a.word
-        ),
-        preposition_matrix: dedupeByKey(
-          entry.preposition_matrix || [],
-          Array.isArray(extra.preposition_matrix) ? extra.preposition_matrix : [],
-          (p) => p.pattern
-        ),
-        grammar_usage: dedupeByKey(
-          entry.grammar_usage || [],
-          Array.isArray(extra.grammar_usage) ? extra.grammar_usage : [],
-          (g) => getGrammarSummary(g)
-        ),
-      };
+        const dedupeByKey = <T,>(base: T[], incoming: T[], getKey: (item: T) => string) => {
+          const seen = new Set(base.map((i) => getKey(i).trim().toLowerCase()));
+          const result = [...base];
+          incoming.forEach((item) => {
+            const k = getKey(item).trim().toLowerCase();
+            if (k && !seen.has(k)) {
+              seen.add(k);
+              result.push(item);
+            }
+          });
+          return result;
+        };
 
-      const canonicalKey = merged.word.toLowerCase();
-      setCurrentEntry(merged);
-      setCache((prev) => {
-        const next = { ...prev, [canonicalKey]: merged };
-        cacheRef.current = next;
-        safeSetStorage(CACHE_KEY, JSON.stringify(next));
-        return next;
-      });
-      setDeck((prev) => {
-        if (!prev[canonicalKey]) return prev;
-        const next = { ...prev, [canonicalKey]: { ...prev[canonicalKey], entry: merged } };
-        safeSetStorage(DECK_KEY, JSON.stringify(next));
-        return next;
-      });
+        const merged: WordEntry = {
+          ...entry,
+          collocations: dedupeByKey(
+            entry.collocations || [],
+            Array.isArray(extra.collocations) ? extra.collocations : [],
+            (c) => (typeof c === 'string' ? c : c.phrase)
+          ),
+          synonyms: dedupeByKey(
+            entry.synonyms || [],
+            Array.isArray(extra.synonyms) ? extra.synonyms : [],
+            (s) => s.word
+          ),
+          antonyms: dedupeByKey(
+            entry.antonyms || [],
+            Array.isArray(extra.antonyms) ? extra.antonyms : [],
+            (a) => a.word
+          ),
+          preposition_matrix: dedupeByKey(
+            entry.preposition_matrix || [],
+            Array.isArray(extra.preposition_matrix) ? extra.preposition_matrix : [],
+            (p) => p.pattern
+          ),
+          grammar_usage: dedupeByKey(
+            entry.grammar_usage || [],
+            Array.isArray(extra.grammar_usage) ? extra.grammar_usage : [],
+            (g) => getGrammarSummary(g)
+          ),
+        };
 
-      triggerToast(`已為「${merged.word}」補充更多文法、搭配與同反義詞！`);
-    } catch (err) {
-      triggerToast(err instanceof Error ? err.message : '擴充失敗，請稍後再試');
-    } finally {
-      setExpandingEntry(false);
-    }
-  },
-  [triggerToast]
-);
+        const canonicalKey = merged.word.toLowerCase();
+        setCurrentEntry(merged);
+        setCache((prev) => {
+          const next = { ...prev, [canonicalKey]: merged };
+          cacheRef.current = next;
+          safeSetStorage(CACHE_KEY, JSON.stringify(next));
+          return next;
+        });
+        setDeck((prev) => {
+          if (!prev[canonicalKey]) return prev;
+          const next = { ...prev, [canonicalKey]: { ...prev[canonicalKey], entry: merged } };
+          safeSetStorage(DECK_KEY, JSON.stringify(next));
+          return next;
+        });
+
+        triggerToast(`已為「${merged.word}」補充更多文法、搭配與同反義詞！`);
+      } catch (err) {
+        triggerToast(err instanceof Error ? err.message : '擴充失敗，請稍後再試');
+      } finally {
+        setExpandingEntry(false);
+      }
+    },
+    [triggerToast]
+  );
+
   const enrichWordsInBackground = useCallback(
     async (wordList: string[]) => {
       const targets = Array.from(
@@ -1186,7 +1138,7 @@ const handleExpandEntry = useCallback(
           try {
             await fetchWordEntry(word);
           } catch {
-            // ignore background enrich failures
+            // ignore background failures
           } finally {
             completed += 1;
             setEnrichingProgress({ done: completed, total: targets.length });
@@ -1202,6 +1154,7 @@ const handleExpandEntry = useCallback(
     [fetchWordEntry]
   );
 
+  // ==================== 7000 單字 ====================
   const all7000Words = useMemo(() => {
     const map = new Map<string, GsatWordItem>();
     [...extra7000Words, ...INITIAL_GSAT_7000_WORDS].forEach((item) => {
@@ -1353,6 +1306,7 @@ const handleExpandEntry = useCallback(
     }
   };
 
+  // ==================== 易混淆字與動詞片語 ====================
   const allConfusableGroups = useMemo(() => {
     if (confusableShuffleSeed === 0) {
       return [...extraConfusables, ...INITIAL_CONFUSABLE_GROUPS];
@@ -1526,6 +1480,7 @@ const handleExpandEntry = useCallback(
     };
   }, [drillSubmitted, drillQuestions, drillAnswers]);
 
+  // ==================== 拍照 OCR ====================
   const handleOcrFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     e.target.value = '';
@@ -1633,6 +1588,7 @@ const handleExpandEntry = useCallback(
     }
   };
 
+  // ==================== AI 短文與克漏字 ====================
   const pickWeakWordsFromDeck = useCallback(() => {
     const items = Object.values(deck);
     if (items.length === 0) return history.slice(0, 6);
@@ -1750,6 +1706,7 @@ const handleExpandEntry = useCallback(
     }
   };
 
+  // ==================== FSRS 背單字 ====================
   const dueCards = useMemo(() => {
     return Object.values(deck)
       .filter((item) => new Date(item.fsrsCard.due).getTime() <= nowTick)
@@ -1883,6 +1840,7 @@ const handleExpandEntry = useCallback(
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [tab, activeReview, reviewMode, flipped, handleGrade, speak]);
 
+  // ==================== 單字本與通勤語音連播 ====================
   const filteredDeckList = useMemo(() => {
     return Object.values(deck)
       .filter((item) => {
@@ -2039,7 +1997,7 @@ const handleExpandEntry = useCallback(
             key={idx}
             type="button"
             onMouseEnter={() => prefetchWord(baseWord)}
-            onClick={() => executeLookup(baseWord)}
+            onClick={() => void executeLookup(baseWord)}
             title={`點擊查看「${baseWord}」詳解`}
             className="mx-0.5 px-2 py-0.5 rounded-lg bg-sky-100/90 text-sky-800 font-semibold border-b-2 border-sky-400 hover:bg-sky-200 transition cursor-pointer"
           >
@@ -2103,6 +2061,15 @@ const handleExpandEntry = useCallback(
 
   const selectedOcrCount = Object.values(ocrSelectedKeys).filter(Boolean).length;
 
+  const navItems = [
+    { id: 'dict', label: '查字典', icon: BookOpen },
+    { id: 'vocab7000', label: '7000字', icon: Award },
+    { id: 'confusable', label: '易混淆', icon: Scale },
+    { id: 'review', label: '背單字', icon: Brain, badge: dueCards.length },
+    { id: 'story', label: 'AI短文', icon: FileText },
+    { id: 'deck', label: '單字本', icon: Library, count: totalDeckCount },
+  ] as const;
+
   return (
     <main className="relative min-h-screen bg-[#F4F7FB] text-slate-800 pb-28 sm:pb-16 selection:bg-sky-200 selection:text-sky-950">
       {/* 頂部柔和環境光暈 */}
@@ -2134,16 +2101,8 @@ const handleExpandEntry = useCallback(
             </div>
           </div>
 
-          {/* 桌面與平板頂部膠囊導覽 (手機版移到底部) */}
           <nav className="hidden sm:flex bg-slate-100/90 p-1 rounded-2xl border border-slate-200/70">
-            {[
-              { id: 'dict', label: '查字典', icon: BookOpen },
-              { id: 'vocab7000', label: '7000字', icon: Award },
-              { id: 'confusable', label: '易混淆', icon: Scale },
-              { id: 'review', label: '背單字', icon: Brain, badge: dueCards.length },
-              { id: 'story', label: 'AI短文', icon: FileText },
-              { id: 'deck', label: '單字本', icon: Library, count: totalDeckCount },
-            ].map((item) => {
+            {navItems.map((item) => {
               const Icon = item.icon;
               const active = tab === item.id;
               return (
@@ -2151,7 +2110,7 @@ const handleExpandEntry = useCallback(
                   key={item.id}
                   onClick={() => {
                     if (item.id !== 'deck') stopCommutePlayer();
-                    setTab(item.id as typeof tab);
+                    setTab(item.id);
                     if (item.id === 'review') resetCardInteractionState();
                   }}
                   className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl text-xs font-semibold transition-all shrink-0 ${
@@ -2161,12 +2120,12 @@ const handleExpandEntry = useCallback(
                   }`}
                 >
                   <Icon className="w-3.5 h-3.5" /> {item.label}
-                  {typeof item.badge === 'number' && item.badge > 0 && (
+                  {'badge' in item && item.badge > 0 && (
                     <span className="px-1.5 py-0.2 text-[10px] font-bold rounded-full bg-rose-500 text-white tabular-nums">
                       {item.badge}
                     </span>
                   )}
-                  {typeof item.count === 'number' && item.count > 0 && (
+                  {'count' in item && item.count > 0 && (
                     <span className="text-[10px] text-slate-400 font-medium hidden md:inline tabular-nums">
                       ({item.count})
                     </span>
@@ -2177,7 +2136,6 @@ const handleExpandEntry = useCallback(
           </nav>
 
           <div className="flex items-center gap-1.5 shrink-0">
-            {/* 手機版頂部快速複習膠囊 */}
             {dueCards.length > 0 && tab !== 'review' && (
               <button
                 type="button"
@@ -2207,7 +2165,7 @@ const handleExpandEntry = useCallback(
       </header>
 
       {enrichingProgress && (
-        <div className="bg-gradient-to-r from-sky-600 to-blue-600 text-white text-xs py-1.5 px-4 text-center flex items-center justify-center gap-2 shadow-xs">
+        <div className="relative z-10 bg-gradient-to-r from-sky-600 to-blue-600 text-white text-xs py-1.5 px-4 text-center flex items-center justify-center gap-2 shadow-xs">
           <Loader2 className="w-3.5 h-3.5 animate-spin" />
           <span>
             正在背景高速並發補齊完整高中辭典詳解（{enrichingProgress.done}/{enrichingProgress.total}）...
@@ -2215,7 +2173,7 @@ const handleExpandEntry = useCallback(
         </div>
       )}
 
-      <div className="max-w-2xl mx-auto px-4 pt-6">
+      <div className="relative z-10 max-w-2xl mx-auto px-4 pt-5 sm:pt-6">
         {/* ==================== 分頁一：查字典 ==================== */}
         {tab === 'dict' && (
           <>
@@ -2227,7 +2185,7 @@ const handleExpandEntry = useCallback(
                   value={query}
                   onChange={(e) => setQuery(e.target.value)}
                   placeholder="輸入單字或片語，或點擊右側相機拍考卷..."
-                  className="w-full pl-11 pr-9 py-3 bg-white border border-sky-200/90 rounded-2xl shadow-[0_4px_20px_rgba(14,116,144,0.04)] focus:outline-none focus:ring-2 focus:ring-sky-500/30 focus:border-sky-500 transition text-slate-800 placeholder:text-slate-400"
+                  className="w-full pl-11 pr-9 py-3 bg-white border border-slate-200/90 rounded-2xl shadow-[0_6px_24px_-6px_rgba(14,116,144,0.08)] focus:outline-none focus:ring-2 focus:ring-sky-500/25 focus:border-sky-500 transition text-slate-800 placeholder:text-slate-400"
                 />
                 {query && (
                   <button
@@ -2254,7 +2212,7 @@ const handleExpandEntry = useCallback(
                 onClick={() => ocrFileInputRef.current?.click()}
                 disabled={ocrLoading}
                 title="拍下考卷或英文文章，批量抓取核心單字"
-                className="px-3.5 py-3 bg-white border border-sky-200/90 text-sky-700 hover:bg-sky-50 hover:border-sky-300 font-medium rounded-2xl shadow-[0_4px_20px_rgba(14,116,144,0.04)] transition shrink-0 flex items-center gap-1.5 active:scale-[0.98]"
+                className="px-3.5 py-3 bg-white border border-slate-200/90 text-sky-700 hover:bg-sky-50 hover:border-sky-300 font-medium rounded-2xl shadow-[0_6px_24px_-6px_rgba(14,116,144,0.08)] transition shrink-0 flex items-center gap-1.5 active:scale-[0.98]"
               >
                 {ocrLoading ? (
                   <Loader2 className="w-5 h-5 animate-spin text-sky-600" />
@@ -2267,14 +2225,14 @@ const handleExpandEntry = useCallback(
               <button
                 type="submit"
                 disabled={loading || !query.trim()}
-                className="px-5 py-3 bg-gradient-to-r from-sky-500 to-blue-600 text-white font-medium rounded-2xl hover:opacity-95 disabled:opacity-40 shadow-sm shadow-sky-600/20 transition shrink-0 active:scale-[0.98]"
+                className="px-5 py-3 bg-gradient-to-r from-sky-500 to-blue-600 text-white font-semibold rounded-2xl hover:opacity-95 disabled:opacity-40 shadow-sm shadow-sky-600/25 transition shrink-0 active:scale-[0.98]"
               >
                 查詢
               </button>
             </form>
 
             {history.length > 0 && (
-              <div className="flex items-center gap-2 overflow-x-auto pb-4 mb-2">
+              <div className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-4 mb-1">
                 <span className="text-xs text-slate-400 shrink-0 flex items-center gap-1">
                   <Clock className="w-3.5 h-3.5 text-sky-500" /> 最近：
                 </span>
@@ -2282,11 +2240,11 @@ const handleExpandEntry = useCallback(
                   <button
                     key={wordItem}
                     onMouseEnter={() => prefetchWord(wordItem)}
-                    onClick={() => executeLookup(wordItem)}
+                    onClick={() => void executeLookup(wordItem)}
                     className={`px-3 py-1 rounded-full text-xs border transition shrink-0 ${
                       currentEntry?.word.toLowerCase() === wordItem
-                        ? 'bg-sky-600 border-sky-600 text-white font-medium shadow-2xs'
-                        : 'bg-white border-sky-200/80 text-slate-600 hover:border-sky-400 hover:text-sky-700'
+                        ? 'bg-sky-600 border-sky-600 text-white font-semibold shadow-2xs'
+                        : 'bg-white border-slate-200/80 text-slate-600 hover:border-sky-400 hover:text-sky-700'
                     }`}
                   >
                     {wordItem}
@@ -2313,7 +2271,7 @@ const handleExpandEntry = useCallback(
             )}
 
             {!ocrLoading && ocrResult && (
-              <section className="mb-6 bg-white rounded-3xl border border-sky-200/90 shadow-[0_8px_30px_rgba(14,116,144,0.06)] overflow-hidden">
+              <section className="mb-6 bg-white rounded-3xl border border-sky-200/90 shadow-[0_8px_30px_rgba(14,116,144,0.06)] overflow-hidden animate-fade-up">
                 <div className="p-5 sm:p-6 bg-gradient-to-r from-sky-50 to-blue-50/60 border-b border-sky-100 flex items-start justify-between gap-3">
                   <div className="flex items-start gap-3">
                     {ocrPreviewUrl && (
@@ -2454,7 +2412,7 @@ const handleExpandEntry = useCallback(
                             </button>
                             <button
                               type="button"
-                              onClick={() => executeLookup(item.word)}
+                              onClick={() => void executeLookup(item.word)}
                               className="px-2.5 py-1 text-xs font-medium text-sky-700 bg-white border border-sky-200 rounded-xl hover:bg-sky-50 inline-flex items-center gap-0.5"
                             >
                               詳解 <ArrowUpRight className="w-3 h-3" />
@@ -2493,64 +2451,67 @@ const handleExpandEntry = useCallback(
             )}
 
             {loading && (
-              <div className="bg-white rounded-3xl shadow-[0_8px_30px_rgba(14,116,144,0.06)] border border-sky-100 p-6 sm:p-8 space-y-6">
-                <div className="flex justify-between items-center border-b border-sky-50 pb-5">
-                  <div className="space-y-2">
-                    <div className="flex items-center gap-3">
-                      <h2 className="text-3xl font-extrabold text-slate-900 tracking-tight">{query}</h2>
-                      <button
-                        type="button"
-                        onClick={() => speak(query)}
-                        className="p-2 rounded-full bg-sky-100 text-sky-700 hover:bg-sky-200 transition"
-                      >
-                        <Volume2 className="w-5 h-5" />
-                      </button>
+              <div className="bg-white rounded-3xl shadow-[0_14px_44px_-12px_rgba(14,116,144,0.12)] border border-slate-200/80 overflow-hidden">
+                <div className="h-1.5 w-full bg-gradient-to-r from-sky-400 via-blue-600 to-indigo-500" />
+                <div className="p-6 sm:p-8 space-y-6">
+                  <div className="flex justify-between items-center border-b border-slate-100 pb-5">
+                    <div className="space-y-2">
+                      <div className="flex items-center gap-3">
+                        <h2 className="text-3xl font-extrabold text-slate-900 tracking-tight">{query}</h2>
+                        <button
+                          type="button"
+                          onClick={() => speak(query)}
+                          className="p-2 rounded-full bg-sky-100 text-sky-700 hover:bg-sky-200 transition"
+                        >
+                          <Volume2 className="w-5 h-5" />
+                        </button>
+                      </div>
+                      <p className="text-xs text-sky-600 flex items-center gap-1.5 font-medium">
+                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                        第一軌極速載入基本資訊與字族中，進階文法將同步無縫補齊...
+                      </p>
                     </div>
-                    <p className="text-xs text-sky-600 flex items-center gap-1.5">
-                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                      正在編寫百科級高中解析（字族、6–8組搭配、5–6同意字、4–5反義字、5–7文法考點與小測驗）...
-                    </p>
                   </div>
-                </div>
-                <div className="space-y-3 animate-pulse">
-                  <div className="h-4 w-28 bg-sky-100 rounded" />
-                  <div className="h-5 w-3/4 bg-slate-200 rounded" />
-                  <div className="h-5 w-2/3 bg-slate-100 rounded" />
-                </div>
-                <div className="grid grid-cols-2 gap-3 animate-pulse">
-                  <div className="h-20 bg-sky-50/70 rounded-2xl" />
-                  <div className="h-20 bg-sky-50/70 rounded-2xl" />
+                  <div className="space-y-3 animate-pulse">
+                    <div className="h-4 w-28 bg-sky-100 rounded" />
+                    <div className="h-5 w-3/4 bg-slate-200 rounded" />
+                    <div className="h-5 w-2/3 bg-slate-100 rounded" />
+                  </div>
+                  <div className="grid grid-cols-2 gap-3 animate-pulse">
+                    <div className="h-20 bg-sky-50/70 rounded-2xl" />
+                    <div className="h-20 bg-sky-50/70 rounded-2xl" />
+                  </div>
                 </div>
               </div>
             )}
 
-        {!loading && currentEntry && (
-  <WordDetailCard
-    key={currentEntry.word}
-    entry={currentEntry}
-    isInDeck={Boolean(deck[currentEntry.word.toLowerCase()])}
-    detailsLoading={detailsLoading}
-    detailsError={detailsError}
-    expanding={expandingEntry}
-    onToggleDeck={toggleDeckWord}
-    onLookup={executeLookup}
-    onRetryDetails={(entry) =>
-      void runDetailsStage(entry.word, entry, activeLookupIdRef.current, true)
-    }
-    onExpandMore={handleExpandEntry}
-    onPrefetch={prefetchWord}
-    onSpeak={speak}
-  />
-)}
+            {!loading && currentEntry && (
+              <WordDetailCard
+                key={currentEntry.word}
+                entry={currentEntry}
+                isInDeck={Boolean(deck[currentEntry.word.toLowerCase()])}
+                detailsLoading={detailsLoading}
+                detailsError={detailsError}
+                expanding={expandingEntry}
+                onToggleDeck={toggleDeckWord}
+                onLookup={(w, f) => void executeLookup(w, f)}
+                onRetryDetails={(entry) =>
+                  void runDetailsStage(entry.word, entry, activeLookupIdRef.current, true)
+                }
+                onExpandMore={(entry) => void handleExpandEntry(entry)}
+                onPrefetch={prefetchWord}
+                onSpeak={speak}
+              />
+            )}
 
-           {!loading && !currentEntry && !error && !ocrResult && !ocrLoading && (
+            {!loading && !currentEntry && !error && !ocrResult && !ocrLoading && (
               <div className="space-y-4 animate-fade-up">
                 {deckStats.total > 0 && (
                   <div className="grid grid-cols-3 gap-2.5">
                     <button
                       type="button"
                       onClick={() => setTab('deck')}
-                      className="bg-white rounded-2xl border border-slate-200/80 p-3.5 text-left hover:border-sky-300 hover:shadow-sm transition relative overflow-hidden group"
+                      className="bg-white rounded-2xl border border-slate-200/80 p-3.5 text-left hover:border-sky-300 hover:shadow-sm transition relative overflow-hidden"
                     >
                       <div className="h-1 inset-x-0 top-0 absolute bg-gradient-to-r from-sky-400 to-blue-500" />
                       <p className="text-[11px] text-slate-400 font-semibold mt-0.5">單字本收錄</p>
@@ -2566,7 +2527,7 @@ const handleExpandEntry = useCallback(
                         setTab('review');
                         resetCardInteractionState();
                       }}
-                      className="bg-white rounded-2xl border border-slate-200/80 p-3.5 text-left hover:border-rose-300 hover:shadow-sm transition relative overflow-hidden group"
+                      className="bg-white rounded-2xl border border-slate-200/80 p-3.5 text-left hover:border-rose-300 hover:shadow-sm transition relative overflow-hidden"
                     >
                       <div
                         className={`h-1 inset-x-0 top-0 absolute bg-gradient-to-r ${
@@ -2589,7 +2550,7 @@ const handleExpandEntry = useCallback(
                     <button
                       type="button"
                       onClick={() => setTab('deck')}
-                      className="bg-white rounded-2xl border border-slate-200/80 p-3.5 text-left hover:border-indigo-300 hover:shadow-sm transition relative overflow-hidden group"
+                      className="bg-white rounded-2xl border border-slate-200/80 p-3.5 text-left hover:border-indigo-300 hover:shadow-sm transition relative overflow-hidden"
                     >
                       <div className="h-1 inset-x-0 top-0 absolute bg-gradient-to-r from-indigo-400 to-violet-500" />
                       <p className="text-[11px] text-slate-400 font-semibold mt-0.5">已熟記字彙</p>
@@ -2601,7 +2562,7 @@ const handleExpandEntry = useCallback(
                   </div>
                 )}
 
-                <div className="bg-white rounded-3xl border border-slate-200/80 shadow-[0_12px_40px_-14px_rgba(14,116,144,0.1)] p-8 sm:p-10 text-center space-y-5 relative overflow-hidden">
+                <div className="bg-white rounded-3xl border border-slate-200/80 shadow-[0_12px_40px_-14px_rgba(14,116,144,0.1)] p-8 sm:p-10 text-center space-y-5">
                   <div className="w-14 h-14 rounded-2xl bg-gradient-to-br from-sky-500 to-blue-600 text-white flex items-center justify-center mx-auto shadow-md shadow-sky-500/20">
                     <Sparkles className="w-7 h-7" />
                   </div>
@@ -2619,7 +2580,7 @@ const handleExpandEntry = useCallback(
                         <button
                           key={sample}
                           onMouseEnter={() => prefetchWord(sample)}
-                          onClick={() => executeLookup(sample)}
+                          onClick={() => void executeLookup(sample)}
                           className="px-3.5 py-1.5 rounded-full bg-sky-50 hover:bg-sky-100 border border-sky-200/70 text-sky-700 text-xs font-semibold transition active:scale-95"
                         >
                           {sample}
@@ -2630,11 +2591,13 @@ const handleExpandEntry = useCallback(
                 </div>
               </div>
             )}
+          </>
+        )}
 
         {/* ==================== 分頁二：7000 單字 ==================== */}
         {tab === 'vocab7000' && (
-          <div className="space-y-4">
-            <div className="flex gap-1.5 overflow-x-auto pb-1">
+          <div className="space-y-4 animate-fade-up">
+            <div className="flex gap-1.5 overflow-x-auto no-scrollbar pb-1">
               {CEEC_LEVEL_GROUPS.map((group) => {
                 const isSelected = selectedLevelGroup === group.id;
                 const groupItems = all7000Words.filter((w) => w.levelGroup === group.id);
@@ -2649,12 +2612,12 @@ const handleExpandEntry = useCallback(
                     onClick={() => setSelectedLevelGroup(group.id)}
                     className={`px-3.5 py-2.5 rounded-2xl border text-left transition shrink-0 ${
                       isSelected
-                        ? 'bg-sky-600 border-sky-600 text-white shadow-sm shadow-sky-600/20'
-                        : 'bg-white border-sky-100 text-slate-700 hover:border-sky-300'
+                        ? 'bg-gradient-to-br from-sky-500 to-blue-600 border-sky-600 text-white shadow-sm shadow-sky-600/20'
+                        : 'bg-white border-slate-200/80 text-slate-700 hover:border-sky-300'
                     }`}
                   >
                     <div className="text-xs font-bold">{group.shortLabel}</div>
-                    <div className={`text-[11px] mt-0.5 ${isSelected ? 'text-sky-100' : 'text-slate-400'}`}>
+                    <div className={`text-[11px] mt-0.5 tabular-nums ${isSelected ? 'text-sky-100' : 'text-slate-400'}`}>
                       已收 {collectedInGroup}/{groupItems.length}
                     </div>
                   </button>
@@ -2662,10 +2625,10 @@ const handleExpandEntry = useCallback(
               })}
             </div>
 
-            <div className="bg-white rounded-3xl border border-sky-100 shadow-[0_8px_30px_rgba(14,116,144,0.05)] p-5 sm:p-6 space-y-4">
+            <div className="bg-white rounded-3xl border border-slate-200/80 shadow-[0_8px_30px_rgba(14,116,144,0.06)] p-5 sm:p-6 space-y-4">
               <div>
                 <div className="flex items-center gap-2 flex-wrap">
-                  <h2 className="text-lg font-bold text-slate-900">{activeLevelMeta.label}</h2>
+                  <h2 className="text-lg font-extrabold text-slate-900">{activeLevelMeta.label}</h2>
                   <span className="px-2.5 py-0.5 rounded-full bg-sky-50 text-sky-700 border border-sky-200/80 text-xs font-semibold">
                     {activeLevelMeta.targetBadge}
                   </span>
@@ -2675,11 +2638,11 @@ const handleExpandEntry = useCallback(
                 </p>
               </div>
 
-              <div className="space-y-3 pt-1 border-t border-sky-50">
+              <div className="space-y-3 pt-2 border-t border-slate-100">
                 <div className="flex items-center justify-between text-xs gap-2">
                   <span className="text-slate-500">
                     本級別收錄進度：
-                    <strong className="text-sky-700 ml-1">
+                    <strong className="text-sky-700 ml-1 tabular-nums">
                       {currentLevelStats.collected} / {currentLevelStats.total} 字
                     </strong>
                   </span>
@@ -2691,7 +2654,7 @@ const handleExpandEntry = useCallback(
                         setVocab7000ShuffleSeed(Math.random() + 0.001);
                         triggerToast('已重新隨機洗牌單字順序');
                       }}
-                      className="px-2.5 py-1 rounded-lg bg-sky-50 text-sky-700 hover:bg-sky-100 font-medium inline-flex items-center gap-1 transition"
+                      className="px-2.5 py-1 rounded-lg bg-sky-50 text-sky-700 hover:bg-sky-100 font-semibold inline-flex items-center gap-1 transition"
                     >
                       <Shuffle className="w-3 h-3" /> 洗牌
                     </button>
@@ -2726,7 +2689,7 @@ const handleExpandEntry = useCallback(
                   <button
                     type="button"
                     onClick={handleBatchAddLevelWords}
-                    className="flex-1 py-2.5 px-3.5 bg-gradient-to-r from-sky-500 to-blue-600 text-white text-xs sm:text-sm font-medium rounded-2xl hover:opacity-95 shadow-sm inline-flex items-center justify-center gap-1.5 transition"
+                    className="flex-1 py-2.5 px-3.5 bg-gradient-to-r from-sky-500 to-blue-600 text-white text-xs sm:text-sm font-semibold rounded-2xl hover:opacity-95 shadow-sm inline-flex items-center justify-center gap-1.5 transition"
                   >
                     <BookmarkPlus className="w-4 h-4" /> 隨機收藏 10 個未收錄單字
                   </button>
@@ -2735,7 +2698,7 @@ const handleExpandEntry = useCallback(
                     type="button"
                     disabled={loadingMore7000}
                     onClick={handleGenerateMore7000Words}
-                    className="py-2.5 px-4 bg-sky-50 text-sky-700 border border-sky-200/90 hover:bg-sky-100 text-xs sm:text-sm font-medium rounded-2xl disabled:opacity-50 inline-flex items-center justify-center gap-1.5 transition shrink-0"
+                    className="py-2.5 px-4 bg-sky-50 text-sky-700 border border-sky-200/90 hover:bg-sky-100 text-xs sm:text-sm font-semibold rounded-2xl disabled:opacity-50 inline-flex items-center justify-center gap-1.5 transition shrink-0"
                   >
                     {loadingMore7000 ? (
                       <>
@@ -2752,7 +2715,7 @@ const handleExpandEntry = useCallback(
             </div>
 
             {currentLevelWords.length === 0 ? (
-              <div className="bg-white rounded-3xl border border-sky-100 p-10 text-center space-y-3">
+              <div className="bg-white rounded-3xl border border-slate-200/80 p-10 text-center space-y-3">
                 <p className="text-sm font-semibold text-slate-700">
                   太棒了！本級別目前列表的單字你都已經收錄進單字本了。
                 </p>
@@ -2792,10 +2755,10 @@ const handleExpandEntry = useCallback(
                           ? 'bg-teal-50/35 border-teal-200/80'
                           : isNewlyGenerated
                             ? 'bg-sky-50/40 border-sky-300 shadow-[0_2px_12px_rgba(14,116,144,0.06)]'
-                            : 'bg-white border-sky-100 shadow-[0_2px_10px_rgba(14,116,144,0.03)] hover:border-sky-300'
+                            : 'bg-white border-slate-200/80 shadow-2xs hover:border-sky-300'
                       }`}
                     >
-                      <div onClick={() => executeLookup(item.word)} className="flex-1 cursor-pointer min-w-0">
+                      <div onClick={() => void executeLookup(item.word)} className="flex-1 cursor-pointer min-w-0">
                         <div className="flex items-center gap-2 flex-wrap">
                           {isNewlyGenerated && (
                             <span className="px-2 py-0.5 text-[10px] font-bold bg-sky-600 text-white rounded-full">
@@ -2828,7 +2791,7 @@ const handleExpandEntry = useCallback(
                         </button>
                         <button
                           type="button"
-                          onClick={() => executeLookup(item.word)}
+                          onClick={() => void executeLookup(item.word)}
                           className="px-2.5 py-1.5 text-xs font-medium text-sky-700 bg-sky-50 hover:bg-sky-100 rounded-xl inline-flex items-center gap-0.5 transition"
                         >
                           詳解 <ArrowUpRight className="w-3 h-3" />
@@ -2863,11 +2826,11 @@ const handleExpandEntry = useCallback(
 
         {/* ==================== 分頁三：易混淆字與動詞片語 ==================== */}
         {tab === 'confusable' && (
-          <div className="space-y-4">
-            <div className="bg-white rounded-3xl border border-sky-100 shadow-[0_8px_30px_rgba(14,116,144,0.05)] p-5 space-y-4">
+          <div className="space-y-4 animate-fade-up">
+            <div className="bg-white rounded-3xl border border-slate-200/80 shadow-[0_8px_30px_rgba(14,116,144,0.06)] p-5 space-y-4">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div>
-                  <h2 className="text-base sm:text-lg font-bold text-slate-900 flex items-center gap-2">
+                  <h2 className="text-base sm:text-lg font-extrabold text-slate-900 flex items-center gap-2">
                     <Scale className="w-5 h-5 text-sky-600" />
                     易混淆字＆動詞片語辨析特訓
                   </h2>
@@ -2876,11 +2839,11 @@ const handleExpandEntry = useCallback(
                   </p>
                 </div>
 
-                <div className="flex bg-sky-50 p-1 rounded-xl border border-sky-100">
+                <div className="flex bg-slate-100 p-1 rounded-xl border border-slate-200/70">
                   <button
                     type="button"
                     onClick={() => setConfusableSubTab('cards')}
-                    className={`px-3 py-1.5 rounded-lg text-xs font-medium transition ${
+                    className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition ${
                       confusableSubTab === 'cards' ? 'bg-white text-sky-700 shadow-2xs' : 'text-slate-600'
                     }`}
                   >
@@ -2892,7 +2855,7 @@ const handleExpandEntry = useCallback(
                       setConfusableSubTab('quiz');
                       if (drillQuestions.length === 0) startConfusableDrill();
                     }}
-                    className={`px-3 py-1.5 rounded-lg text-xs font-medium transition ${
+                    className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition ${
                       confusableSubTab === 'quiz' ? 'bg-white text-sky-700 shadow-2xs' : 'text-slate-600'
                     }`}
                   >
@@ -2901,7 +2864,7 @@ const handleExpandEntry = useCallback(
                 </div>
               </div>
 
-              <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-sky-50">
+              <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-100">
                 <div className="flex gap-1.5">
                   {[
                     { id: 'all', label: '全部題組' },
@@ -2919,7 +2882,7 @@ const handleExpandEntry = useCallback(
                       className={`px-3 py-1.5 rounded-xl text-xs font-medium border transition ${
                         confusableFilter === cat.id
                           ? 'bg-sky-600 text-white border-sky-600'
-                          : 'bg-[#F7FAFC] text-slate-600 border-sky-100 hover:border-sky-300'
+                          : 'bg-slate-50 text-slate-600 border-slate-200/80 hover:border-sky-300'
                       }`}
                     >
                       {cat.label}
@@ -2943,7 +2906,7 @@ const handleExpandEntry = useCallback(
                       type="button"
                       disabled={loadingMoreConfusable}
                       onClick={handleGenerateMoreConfusable}
-                      className="px-3.5 py-1.5 rounded-xl bg-sky-50 text-sky-700 border border-sky-200/90 hover:bg-sky-100 text-xs font-medium inline-flex items-center gap-1.5 disabled:opacity-50 transition"
+                      className="px-3.5 py-1.5 rounded-xl bg-sky-50 text-sky-700 border border-sky-200/90 hover:bg-sky-100 text-xs font-semibold inline-flex items-center gap-1.5 disabled:opacity-50 transition"
                     >
                       {loadingMoreConfusable ? (
                         <>
@@ -2960,7 +2923,7 @@ const handleExpandEntry = useCallback(
                   <button
                     type="button"
                     onClick={() => startConfusableDrill()}
-                    className="px-3.5 py-1.5 rounded-xl bg-sky-50 text-sky-700 border border-sky-200/90 hover:bg-sky-100 text-xs font-medium inline-flex items-center gap-1.5 transition"
+                    className="px-3.5 py-1.5 rounded-xl bg-sky-50 text-sky-700 border border-sky-200/90 hover:bg-sky-100 text-xs font-semibold inline-flex items-center gap-1.5 transition"
                   >
                     <RefreshCw className="w-3.5 h-3.5" /> 換 5 題新題目
                   </button>
@@ -2978,9 +2941,9 @@ const handleExpandEntry = useCallback(
                   return (
                     <article
                       key={group.id}
-                      className="bg-white rounded-3xl border border-sky-100 shadow-[0_8px_30px_rgba(14,116,144,0.04)] overflow-hidden"
+                      className="bg-white rounded-3xl border border-slate-200/80 shadow-[0_8px_30px_rgba(14,116,144,0.05)] overflow-hidden"
                     >
-                      <div className="p-5 bg-gradient-to-r from-sky-50/90 to-white border-b border-sky-100 space-y-2.5">
+                      <div className="p-5 bg-gradient-to-r from-sky-50/90 to-white border-b border-slate-100 space-y-2.5">
                         <div className="flex flex-wrap items-center justify-between gap-2">
                           <div className="flex items-center gap-2 flex-wrap">
                             <span
@@ -3032,13 +2995,13 @@ const handleExpandEntry = useCallback(
                             <div
                               key={item.word}
                               onMouseEnter={() => prefetchWord(item.word)}
-                              className="p-4 rounded-2xl bg-[#F7FAFC] border border-sky-100 space-y-2"
+                              className="p-4 rounded-2xl bg-slate-50/80 border border-slate-200/70 space-y-2"
                             >
                               <div className="flex flex-wrap items-center justify-between gap-2">
                                 <div className="flex items-center gap-2 flex-wrap">
                                   <button
                                     type="button"
-                                    onClick={() => executeLookup(item.word)}
+                                    onClick={() => void executeLookup(item.word)}
                                     className="font-extrabold text-base text-slate-900 hover:text-sky-700 inline-flex items-center gap-0.5"
                                   >
                                     {item.word} <ArrowUpRight className="w-3.5 h-3.5 opacity-60" />
@@ -3111,7 +3074,7 @@ const handleExpandEntry = useCallback(
             )}
 
             {confusableSubTab === 'quiz' && (
-              <div className="bg-white rounded-3xl border border-sky-100 shadow-[0_8px_30px_rgba(14,116,144,0.05)] p-5 sm:p-6 space-y-5">
+              <div className="bg-white rounded-3xl border border-slate-200/80 shadow-[0_8px_30px_rgba(14,116,144,0.05)] p-5 sm:p-6 space-y-5">
                 <div className="flex items-center justify-between">
                   <span className="text-xs font-bold text-sky-700">
                     學測仿真辨析測驗（共 {drillQuestions.length} 題）
@@ -3130,7 +3093,7 @@ const handleExpandEntry = useCallback(
                       drillSubmitted && chosen?.toLowerCase() === q.answer.toLowerCase();
 
                     return (
-                      <div key={qIdx} className="p-4 rounded-2xl bg-[#F7FAFC] border border-sky-100 space-y-3">
+                      <div key={qIdx} className="p-4 rounded-2xl bg-slate-50/80 border border-slate-200/70 space-y-3">
                         <div className="flex items-center justify-between gap-2">
                           <span className="text-xs font-bold text-sky-700">第 {qIdx + 1} 題</span>
                           {drillSubmitted && (
@@ -3152,7 +3115,7 @@ const handleExpandEntry = useCallback(
                             const isSelected = chosen === opt;
                             const isCorrectOpt = opt.toLowerCase() === q.answer.toLowerCase();
 
-                            let btnClass = 'bg-white border-sky-100 text-slate-700 hover:border-sky-300';
+                            let btnClass = 'bg-white border-slate-200 text-slate-700 hover:border-sky-300';
                             if (!drillSubmitted && isSelected) {
                               btnClass = 'bg-sky-600 border-sky-600 text-white font-semibold shadow-2xs';
                             } else if (drillSubmitted) {
@@ -3248,16 +3211,16 @@ const handleExpandEntry = useCallback(
 
         {/* ==================== 分頁四：背單字 ==================== */}
         {tab === 'review' && (
-          <div className="space-y-4">
-            <div className="bg-white p-4 rounded-2xl border border-sky-100 shadow-[0_4px_20px_rgba(14,116,144,0.03)] space-y-3">
+          <div className="space-y-4 animate-fade-up">
+            <div className="bg-white p-4 rounded-2xl border border-slate-200/80 shadow-[0_4px_20px_rgba(14,116,144,0.04)] space-y-3">
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="flex bg-sky-50 p-1 rounded-xl border border-sky-100">
+                <div className="flex bg-slate-100 p-1 rounded-xl border border-slate-200/70">
                   <button
                     onClick={() => {
                       setReviewMode('flip');
                       resetCardInteractionState();
                     }}
-                    className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium transition ${
+                    className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition ${
                       reviewMode === 'flip' ? 'bg-white text-sky-700 shadow-2xs' : 'text-slate-600'
                     }`}
                   >
@@ -3268,7 +3231,7 @@ const handleExpandEntry = useCallback(
                       setReviewMode('spelling');
                       resetCardInteractionState();
                     }}
-                    className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium transition ${
+                    className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition ${
                       reviewMode === 'spelling' ? 'bg-white text-sky-700 shadow-2xs' : 'text-slate-600'
                     }`}
                   >
@@ -3276,9 +3239,9 @@ const handleExpandEntry = useCallback(
                   </button>
                 </div>
 
-                <div className="text-xs text-slate-500 font-medium">
+                <div className="text-xs text-slate-500 font-medium tabular-nums">
                   已複習 <span className="text-sky-600 font-bold">{sessionReviewed}</span> · 剩餘{' '}
-                  <span className="text-slate-800 font-bold">{dueCards.length}</span> 字
+                  <span className="text-slate-900 font-bold">{dueCards.length}</span> 字
                 </div>
               </div>
 
@@ -3297,302 +3260,305 @@ const handleExpandEntry = useCallback(
             </div>
 
             {activeReview ? (
-              <div className="bg-white rounded-3xl shadow-[0_8px_30px_rgba(14,116,144,0.05)] border border-sky-100 p-6 sm:p-8 min-h-[410px] flex flex-col justify-between">
-                {reviewMode === 'flip' && (
-                  <div className="text-center my-auto space-y-4">
-                    <div className="flex items-center justify-center gap-3">
-                      <h2 className="text-3xl sm:text-4xl font-extrabold tracking-tight text-slate-900">
-                        {activeReview.entry.word}
-                      </h2>
-                      <button
-                        onClick={() => speak(activeReview.entry.word)}
-                        className="p-2.5 rounded-full bg-sky-50 text-sky-600 hover:bg-sky-100 transition"
-                        title="發音 (快捷鍵 S)"
-                      >
-                        <Volume2 className="w-5 h-5" />
-                      </button>
-                    </div>
-                    <p className="text-slate-400 text-sm font-mono">{getPhonetic(activeReview.entry)}</p>
+              <div className="bg-white rounded-3xl shadow-[0_14px_42px_-12px_rgba(14,116,144,0.12)] border border-slate-200/80 overflow-hidden">
+                <div className="h-1.5 w-full bg-gradient-to-r from-sky-400 via-blue-600 to-indigo-500" />
+                <div className="p-6 sm:p-8 min-h-[400px] flex flex-col justify-between">
+                  {reviewMode === 'flip' && (
+                    <div className="text-center my-auto space-y-4">
+                      <div className="flex items-center justify-center gap-3">
+                        <h2 className="text-3xl sm:text-4xl font-extrabold tracking-tight text-slate-900">
+                          {activeReview.entry.word}
+                        </h2>
+                        <button
+                          onClick={() => speak(activeReview.entry.word)}
+                          className="p-2.5 rounded-full bg-sky-50 text-sky-600 hover:bg-sky-100 transition"
+                          title="發音 (快捷鍵 S)"
+                        >
+                          <Volume2 className="w-5 h-5" />
+                        </button>
+                      </div>
+                      <p className="text-slate-400 text-sm font-mono">{getPhonetic(activeReview.entry)}</p>
 
-                    {!flipped && maskedExample && (
-                      <div className="pt-2">
-                        {!showHint ? (
+                      {!flipped && maskedExample && (
+                        <div className="pt-2">
+                          {!showHint ? (
+                            <button
+                              onClick={() => setShowHint(true)}
+                              className="inline-flex items-center gap-1.5 text-xs text-slate-500 hover:text-sky-700 bg-sky-50/80 px-3.5 py-1.5 rounded-full transition"
+                            >
+                              <Eye className="w-3.5 h-3.5" /> 顯示語境例句提示
+                            </button>
+                          ) : (
+                            <div className="max-w-md mx-auto text-sm bg-slate-50 p-3.5 rounded-2xl border border-slate-200/70 text-slate-700 leading-relaxed">
+                              {maskedExample.masked}
+                            </div>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  )}
+
+                  {reviewMode === 'spelling' && !flipped && (
+                    <div className="my-auto space-y-5">
+                      <div className="text-center space-y-2">
+                        <span className="inline-block px-3 py-1 rounded-full bg-sky-50 text-sky-700 text-xs font-semibold">
+                          請根據中文釋義與例句拼出英文單字
+                        </span>
+                        <div className="space-y-1.5 pt-2">
+                          {activeReview.entry.definitions?.map((d, i) => (
+                            <p key={i} className="text-lg sm:text-xl font-bold text-slate-800">
+                              {d.pos && (
+                                <span className="text-xs font-bold text-sky-700 bg-sky-100/80 px-2 py-0.5 rounded mr-2">
+                                  {d.pos}
+                                </span>
+                              )}
+                              {d.meaning_zh}
+                            </p>
+                          ))}
+                        </div>
+                      </div>
+
+                      {maskedExample && (
+                        <div className="p-4 rounded-2xl bg-slate-50 border border-slate-200/70 space-y-1.5 text-center">
+                          <p className="text-sm sm:text-base text-slate-800 font-medium leading-relaxed">
+                            {maskedExample.masked}
+                          </p>
+                          <p className="text-xs text-slate-500">{maskedExample.zh}</p>
+                        </div>
+                      )}
+
+                      <div className="flex flex-wrap items-center justify-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => speak(activeReview.entry.word)}
+                          className="inline-flex items-center gap-1.5 text-xs px-3 py-1.5 rounded-full bg-sky-50 text-sky-700 hover:bg-sky-100 transition"
+                        >
+                          <Volume2 className="w-3.5 h-3.5" /> 聽發音提示
+                        </button>
+
+                        {!showLetterClue ? (
                           <button
-                            onClick={() => setShowHint(true)}
-                            className="inline-flex items-center gap-1.5 text-xs text-slate-500 hover:text-sky-700 bg-sky-50/80 px-3.5 py-1.5 rounded-full transition"
+                            type="button"
+                            onClick={() => setShowLetterClue(true)}
+                            className="inline-flex items-center gap-1.5 text-xs px-3 py-1.5 rounded-full bg-slate-100 text-slate-600 hover:text-slate-900 transition"
                           >
-                            <Eye className="w-3.5 h-3.5" /> 顯示語境例句提示
+                            <HelpCircle className="w-3.5 h-3.5" /> 顯示首尾字母提示
                           </button>
                         ) : (
-                          <div className="max-w-md mx-auto text-sm bg-[#F7FAFC] p-3.5 rounded-2xl border border-sky-100 text-slate-700 leading-relaxed">
-                            {maskedExample.masked}
-                          </div>
+                          <span className="text-xs font-mono px-3 py-1.5 rounded-full bg-amber-50 text-amber-800 border border-amber-200/80">
+                            {letterClueText}
+                          </span>
                         )}
                       </div>
-                    )}
-                  </div>
-                )}
 
-                {reviewMode === 'spelling' && !flipped && (
-                  <div className="my-auto space-y-5">
-                    <div className="text-center space-y-2">
-                      <span className="inline-block px-3 py-1 rounded-full bg-sky-50 text-sky-700 text-xs font-semibold">
-                        請根據中文釋義與例句拼出英文單字
-                      </span>
-                      <div className="space-y-1.5 pt-2">
+                      <form onSubmit={handleCheckSpelling} className="max-w-md mx-auto space-y-3">
+                        <input
+                          ref={spellingInputRef}
+                          type="text"
+                          value={spellingInput}
+                          onChange={(e) => setSpellingInput(e.target.value)}
+                          autoComplete="off"
+                          autoCapitalize="none"
+                          spellCheck={false}
+                          placeholder="在此輸入英文單字後按 Enter..."
+                          className="w-full text-center text-xl font-semibold tracking-wide py-3 px-4 bg-white border-2 border-sky-200 rounded-2xl focus:outline-none focus:border-sky-500 transition"
+                        />
+                        <div className="flex gap-2">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setSpellingResult('wrong');
+                              setFlipped(true);
+                            }}
+                            className="px-4 py-3 rounded-2xl bg-slate-100 text-slate-600 text-sm font-medium hover:bg-slate-200 transition"
+                          >
+                            不會，看答案
+                          </button>
+                          <button
+                            type="submit"
+                            disabled={!spellingInput.trim()}
+                            className="flex-1 py-3 bg-gradient-to-r from-sky-500 to-blue-600 text-white font-medium rounded-2xl hover:opacity-95 disabled:opacity-40 shadow-sm transition"
+                          >
+                            送出檢查
+                          </button>
+                        </div>
+                      </form>
+                    </div>
+                  )}
+
+                  {flipped && (
+                    <div className="space-y-4">
+                      {reviewMode === 'spelling' && (
+                        <div
+                          className={`p-3.5 rounded-2xl border flex items-center justify-between gap-3 ${
+                            spellingResult === 'correct'
+                              ? 'bg-teal-50 border-teal-200 text-teal-900'
+                              : 'bg-rose-50 border-rose-200 text-rose-900'
+                          }`}
+                        >
+                          <div className="flex items-center gap-2.5">
+                            {spellingResult === 'correct' ? (
+                              <CheckCircle2 className="w-5 h-5 text-teal-600 shrink-0" />
+                            ) : (
+                              <XCircle className="w-5 h-5 text-rose-600 shrink-0" />
+                            )}
+                            <div className="text-sm">
+                              {spellingResult === 'correct' ? (
+                                <p className="font-bold">拼寫正確！你的輸入：{spellingInput}</p>
+                              ) : (
+                                <p>
+                                  <span className="font-bold">正確拼法：{activeReview.entry.word}</span>
+                                  {spellingInput && (
+                                    <span className="text-xs ml-2 opacity-80">（你的輸入：{spellingInput}）</span>
+                                  )}
+                                </p>
+                              )}
+                            </div>
+                          </div>
+                          <button
+                            onClick={() => speak(activeReview.entry.word)}
+                            className="p-2 rounded-full bg-white/80 text-slate-700 hover:text-sky-600 shrink-0"
+                          >
+                            <Volume2 className="w-4 h-4" />
+                          </button>
+                        </div>
+                      )}
+
+                      {reviewMode === 'spelling' && (
+                        <div className="text-center pb-1">
+                          <h2 className="text-3xl font-extrabold text-slate-900">{activeReview.entry.word}</h2>
+                          <p className="text-xs font-mono text-slate-400 mt-0.5">
+                            {getPhonetic(activeReview.entry)}
+                          </p>
+                        </div>
+                      )}
+
+                      <div className="pt-4 border-t border-slate-100 text-left space-y-3.5">
                         {activeReview.entry.definitions?.map((d, i) => (
-                          <p key={i} className="text-lg sm:text-xl font-bold text-slate-800">
+                          <div key={i} className="text-base">
                             {d.pos && (
-                              <span className="text-xs font-bold text-sky-700 bg-sky-100/80 px-2 py-0.5 rounded mr-2">
+                              <span className="px-2 py-0.5 text-xs font-bold bg-sky-600 text-white rounded mr-2">
                                 {d.pos}
                               </span>
                             )}
-                            {d.meaning_zh}
-                          </p>
-                        ))}
-                      </div>
-                    </div>
-
-                    {maskedExample && (
-                      <div className="p-4 rounded-2xl bg-[#F7FAFC] border border-sky-100 space-y-1.5 text-center">
-                        <p className="text-sm sm:text-base text-slate-800 font-medium leading-relaxed">
-                          {maskedExample.masked}
-                        </p>
-                        <p className="text-xs text-slate-500">{maskedExample.zh}</p>
-                      </div>
-                    )}
-
-                    <div className="flex flex-wrap items-center justify-center gap-2">
-                      <button
-                        type="button"
-                        onClick={() => speak(activeReview.entry.word)}
-                        className="inline-flex items-center gap-1.5 text-xs px-3 py-1.5 rounded-full bg-sky-50 text-sky-700 hover:bg-sky-100 transition"
-                      >
-                        <Volume2 className="w-3.5 h-3.5" /> 聽發音提示
-                      </button>
-
-                      {!showLetterClue ? (
-                        <button
-                          type="button"
-                          onClick={() => setShowLetterClue(true)}
-                          className="inline-flex items-center gap-1.5 text-xs px-3 py-1.5 rounded-full bg-slate-100 text-slate-600 hover:text-slate-900 transition"
-                        >
-                          <HelpCircle className="w-3.5 h-3.5" /> 顯示首尾字母提示
-                        </button>
-                      ) : (
-                        <span className="text-xs font-mono px-3 py-1.5 rounded-full bg-amber-50 text-amber-800 border border-amber-200/80">
-                          {letterClueText}
-                        </span>
-                      )}
-                    </div>
-
-                    <form onSubmit={handleCheckSpelling} className="max-w-md mx-auto space-y-3">
-                      <input
-                        ref={spellingInputRef}
-                        type="text"
-                        value={spellingInput}
-                        onChange={(e) => setSpellingInput(e.target.value)}
-                        autoComplete="off"
-                        autoCapitalize="none"
-                        spellCheck={false}
-                        placeholder="在此輸入英文單字後按 Enter..."
-                        className="w-full text-center text-xl font-semibold tracking-wide py-3 px-4 bg-white border-2 border-sky-200 rounded-2xl focus:outline-none focus:border-sky-500 transition"
-                      />
-                      <div className="flex gap-2">
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setSpellingResult('wrong');
-                            setFlipped(true);
-                          }}
-                          className="px-4 py-3 rounded-2xl bg-slate-100 text-slate-600 text-sm font-medium hover:bg-slate-200 transition"
-                        >
-                          不會，看答案
-                        </button>
-                        <button
-                          type="submit"
-                          disabled={!spellingInput.trim()}
-                          className="flex-1 py-3 bg-gradient-to-r from-sky-500 to-blue-600 text-white font-medium rounded-2xl hover:opacity-95 disabled:opacity-40 shadow-sm transition"
-                        >
-                          送出檢查
-                        </button>
-                      </div>
-                    </form>
-                  </div>
-                )}
-
-                {flipped && (
-                  <div className="space-y-4">
-                    {reviewMode === 'spelling' && (
-                      <div
-                        className={`p-3.5 rounded-2xl border flex items-center justify-between gap-3 ${
-                          spellingResult === 'correct'
-                            ? 'bg-teal-50 border-teal-200 text-teal-900'
-                            : 'bg-rose-50 border-rose-200 text-rose-900'
-                        }`}
-                      >
-                        <div className="flex items-center gap-2.5">
-                          {spellingResult === 'correct' ? (
-                            <CheckCircle2 className="w-5 h-5 text-teal-600 shrink-0" />
-                          ) : (
-                            <XCircle className="w-5 h-5 text-rose-600 shrink-0" />
-                          )}
-                          <div className="text-sm">
-                            {spellingResult === 'correct' ? (
-                              <p className="font-bold">拼寫正確！你的輸入：{spellingInput}</p>
-                            ) : (
-                              <p>
-                                <span className="font-bold">正確拼法：{activeReview.entry.word}</span>
-                                {spellingInput && (
-                                  <span className="text-xs ml-2 opacity-80">（你的輸入：{spellingInput}）</span>
-                                )}
-                              </p>
-                            )}
+                            <span className="font-semibold text-slate-800">{d.meaning_zh}</span>
                           </div>
-                        </div>
-                        <button
-                          onClick={() => speak(activeReview.entry.word)}
-                          className="p-2 rounded-full bg-white/80 text-slate-700 hover:text-sky-600 shrink-0"
-                        >
-                          <Volume2 className="w-4 h-4" />
-                        </button>
-                      </div>
-                    )}
+                        ))}
 
-                    {reviewMode === 'spelling' && (
-                      <div className="text-center pb-1">
-                        <h2 className="text-3xl font-extrabold text-slate-900">{activeReview.entry.word}</h2>
-                        <p className="text-xs font-mono text-slate-400 mt-0.5">
-                          {getPhonetic(activeReview.entry)}
-                        </p>
-                      </div>
-                    )}
+                        {activeReview.entry.collocations && activeReview.entry.collocations.length > 0 && (
+                          <div className="flex flex-wrap gap-1.5">
+                            {activeReview.entry.collocations.slice(0, 4).map((col, idx) => (
+                              <span
+                                key={idx}
+                                className="text-xs px-2.5 py-1 bg-sky-50 text-sky-800 rounded-xl font-medium"
+                              >
+                                {typeof col === 'string' ? col : `${col.phrase}（${col.meaning_zh}）`}
+                              </span>
+                            ))}
+                          </div>
+                        )}
 
-                    <div className="pt-4 border-t border-sky-100 text-left space-y-3.5">
-                      {activeReview.entry.definitions?.map((d, i) => (
-                        <div key={i} className="text-base">
-                          {d.pos && (
-                            <span className="px-2 py-0.5 text-xs font-bold bg-sky-600 text-white rounded mr-2">
-                              {d.pos}
-                            </span>
-                          )}
-                          <span className="font-semibold text-slate-800">{d.meaning_zh}</span>
-                        </div>
-                      ))}
+                        {activeReview.entry.synonyms && activeReview.entry.synonyms.length > 0 && (
+                          <div className="flex flex-wrap items-center gap-1.5 text-xs">
+                            <span className="text-teal-700 font-semibold">同義：</span>
+                            {activeReview.entry.synonyms.slice(0, 3).map((s, idx) => (
+                              <span
+                                key={idx}
+                                className="px-2 py-0.5 rounded-lg bg-teal-50 text-teal-800 border border-teal-200/70 font-medium"
+                              >
+                                {s.word}
+                              </span>
+                            ))}
+                          </div>
+                        )}
 
-                      {activeReview.entry.collocations && activeReview.entry.collocations.length > 0 && (
-                        <div className="flex flex-wrap gap-1.5">
-                          {activeReview.entry.collocations.slice(0, 4).map((col, idx) => (
-                            <span
-                              key={idx}
-                              className="text-xs px-2.5 py-1 bg-sky-50 text-sky-800 rounded-xl font-medium"
-                            >
-                              {typeof col === 'string' ? col : `${col.phrase}（${col.meaning_zh}）`}
-                            </span>
-                          ))}
-                        </div>
-                      )}
-
-                      {activeReview.entry.synonyms && activeReview.entry.synonyms.length > 0 && (
-                        <div className="flex flex-wrap items-center gap-1.5 text-xs">
-                          <span className="text-teal-700 font-semibold">同義：</span>
-                          {activeReview.entry.synonyms.slice(0, 3).map((s, idx) => (
-                            <span
-                              key={idx}
-                              className="px-2 py-0.5 rounded-lg bg-teal-50 text-teal-800 border border-teal-200/70 font-medium"
-                            >
-                              {s.word}
-                            </span>
-                          ))}
-                        </div>
-                      )}
-
-                      {activeReview.entry.grammar_usage?.[0] && (
-                        <p className="text-xs text-amber-900 bg-amber-50/80 border border-amber-200/70 p-3.5 rounded-2xl leading-relaxed">
-                          <span className="font-bold">文法考點：</span>
-                          {getGrammarSummary(activeReview.entry.grammar_usage[0])}
-                        </p>
-                      )}
-
-                      {getExamples(activeReview.entry)[0] && (
-                        <div className="text-sm text-slate-700 bg-[#F7FAFC] p-3.5 rounded-2xl border border-sky-100 space-y-1">
-                          <p className="flex items-start justify-between gap-2">
-                            <span>{getExamples(activeReview.entry)[0].en}</span>
-                            <button
-                              onClick={() => speak(getExamples(activeReview.entry)[0].en)}
-                              className="text-slate-400 hover:text-sky-600 shrink-0 mt-0.5"
-                            >
-                              <Volume2 className="w-3.5 h-3.5" />
-                            </button>
+                        {activeReview.entry.grammar_usage?.[0] && (
+                          <p className="text-xs text-amber-900 bg-amber-50/80 border border-amber-200/70 p-3.5 rounded-2xl leading-relaxed">
+                            <span className="font-bold">文法考點：</span>
+                            {getGrammarSummary(activeReview.entry.grammar_usage[0])}
                           </p>
-                          <p className="text-slate-500 text-xs">{getExamples(activeReview.entry)[0].zh}</p>
-                        </div>
-                      )}
+                        )}
+
+                        {getExamples(activeReview.entry)[0] && (
+                          <div className="text-sm text-slate-700 bg-slate-50 p-3.5 rounded-2xl border border-slate-200/70 space-y-1">
+                            <p className="flex items-start justify-between gap-2">
+                              <span>{getExamples(activeReview.entry)[0].en}</span>
+                              <button
+                                onClick={() => speak(getExamples(activeReview.entry)[0].en)}
+                                className="text-slate-400 hover:text-sky-600 shrink-0 mt-0.5"
+                              >
+                                <Volume2 className="w-3.5 h-3.5" />
+                              </button>
+                            </p>
+                            <p className="text-slate-500 text-xs">{getExamples(activeReview.entry)[0].zh}</p>
+                          </div>
+                        )}
+                      </div>
                     </div>
-                  </div>
-                )}
+                  )}
 
-                {!flipped && reviewMode === 'flip' && (
-                  <button
-                    onClick={() => setFlipped(true)}
-                    className="w-full py-3.5 bg-gradient-to-r from-sky-500 to-blue-600 text-white font-medium rounded-2xl hover:opacity-95 flex items-center justify-center gap-2 mt-6 shadow-sm transition active:scale-[0.99]"
-                  >
-                    <RotateCw className="w-4 h-4" /> 顯示答案
-                    <span className="hidden sm:inline text-xs text-sky-100 ml-1">(Space)</span>
-                  </button>
-                )}
+                  {!flipped && reviewMode === 'flip' && (
+                    <button
+                      onClick={() => setFlipped(true)}
+                      className="w-full py-3.5 bg-gradient-to-r from-sky-500 to-blue-600 text-white font-semibold rounded-2xl hover:opacity-95 flex items-center justify-center gap-2 mt-6 shadow-sm transition active:scale-[0.99]"
+                    >
+                      <RotateCw className="w-4 h-4" /> 顯示答案
+                      <span className="hidden sm:inline text-xs text-sky-100 ml-1">(Space)</span>
+                    </button>
+                  )}
 
-                {flipped && (
-                  <div className="grid grid-cols-4 gap-2 mt-6">
-                    {[
-                      {
-                        grade: Rating.Again as Grade,
-                        label: '忘記',
-                        keyHint: '1',
-                        highlight: reviewMode === 'spelling' && spellingResult === 'wrong',
-                        style: 'bg-rose-50 text-rose-700 border-rose-200 hover:bg-rose-100',
-                      },
-                      {
-                        grade: Rating.Hard as Grade,
-                        label: '困難',
-                        keyHint: '2',
-                        highlight: false,
-                        style: 'bg-amber-50 text-amber-700 border-amber-200 hover:bg-amber-100',
-                      },
-                      {
-                        grade: Rating.Good as Grade,
-                        label: '良好',
-                        keyHint: '3',
-                        highlight: reviewMode === 'spelling' && spellingResult === 'correct',
-                        style: 'bg-teal-50 text-teal-700 border-teal-200 hover:bg-teal-100',
-                      },
-                      {
-                        grade: Rating.Easy as Grade,
-                        label: '簡單',
-                        keyHint: '4',
-                        highlight: false,
-                        style: 'bg-sky-50 text-sky-700 border-sky-200 hover:bg-sky-100',
-                      },
-                    ].map((btn) => (
-                      <button
-                        key={btn.label}
-                        onClick={() => handleGrade(btn.grade)}
-                        className={`py-2.5 px-1 rounded-2xl border font-medium flex flex-col items-center gap-0.5 transition active:scale-95 ${
-                          btn.style
-                        } ${btn.highlight ? 'ring-2 ring-offset-1 ring-sky-500' : ''}`}
-                      >
-                        <span className="text-sm">
-                          {btn.label}
-                          <span className="hidden sm:inline text-[10px] opacity-60 ml-1">[{btn.keyHint}]</span>
-                        </span>
-                        <span className="text-[11px] opacity-80">{nextIntervals?.[btn.grade]}</span>
-                      </button>
-                    ))}
-                  </div>
-                )}
+                  {flipped && (
+                    <div className="grid grid-cols-4 gap-2 mt-6">
+                      {[
+                        {
+                          grade: Rating.Again as Grade,
+                          label: '忘記',
+                          keyHint: '1',
+                          highlight: reviewMode === 'spelling' && spellingResult === 'wrong',
+                          style: 'bg-rose-50 text-rose-700 border-rose-200 hover:bg-rose-100',
+                        },
+                        {
+                          grade: Rating.Hard as Grade,
+                          label: '困難',
+                          keyHint: '2',
+                          highlight: false,
+                          style: 'bg-amber-50 text-amber-700 border-amber-200 hover:bg-amber-100',
+                        },
+                        {
+                          grade: Rating.Good as Grade,
+                          label: '良好',
+                          keyHint: '3',
+                          highlight: reviewMode === 'spelling' && spellingResult === 'correct',
+                          style: 'bg-teal-50 text-teal-700 border-teal-200 hover:bg-teal-100',
+                        },
+                        {
+                          grade: Rating.Easy as Grade,
+                          label: '簡單',
+                          keyHint: '4',
+                          highlight: false,
+                          style: 'bg-sky-50 text-sky-700 border-sky-200 hover:bg-sky-100',
+                        },
+                      ].map((btn) => (
+                        <button
+                          key={btn.label}
+                          onClick={() => handleGrade(btn.grade)}
+                          className={`py-2.5 px-1 rounded-2xl border font-semibold flex flex-col items-center gap-0.5 transition active:scale-95 ${
+                            btn.style
+                          } ${btn.highlight ? 'ring-2 ring-offset-1 ring-sky-500' : ''}`}
+                        >
+                          <span className="text-sm">
+                            {btn.label}
+                            <span className="hidden sm:inline text-[10px] opacity-60 ml-1">[{btn.keyHint}]</span>
+                          </span>
+                          <span className="text-[11px] opacity-80">{nextIntervals?.[btn.grade]}</span>
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </div>
               </div>
             ) : (
-              <div className="bg-white rounded-3xl border border-sky-100 shadow-[0_8px_30px_rgba(14,116,144,0.04)] p-12 text-center space-y-3">
+              <div className="bg-white rounded-3xl border border-slate-200/80 shadow-[0_8px_30px_rgba(14,116,144,0.04)] p-12 text-center space-y-3">
                 <div className="w-12 h-12 rounded-2xl bg-teal-50 text-teal-600 flex items-center justify-center mx-auto">
                   <CheckCircle2 className="w-6 h-6" />
                 </div>
@@ -3621,11 +3587,11 @@ const handleExpandEntry = useCallback(
 
         {/* ==================== 分頁五：AI 短文 ==================== */}
         {tab === 'story' && (
-          <div className="space-y-5">
-            <div className="bg-white rounded-3xl border border-sky-100 shadow-[0_8px_30px_rgba(14,116,144,0.05)] p-5 sm:p-6 space-y-4">
+          <div className="space-y-5 animate-fade-up">
+            <div className="bg-white rounded-3xl border border-slate-200/80 shadow-[0_8px_30px_rgba(14,116,144,0.05)] p-5 sm:p-6 space-y-4">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div>
-                  <h2 className="text-base sm:text-lg font-bold text-slate-900 flex items-center gap-2">
+                  <h2 className="text-base sm:text-lg font-extrabold text-slate-900 flex items-center gap-2">
                     <Wand2 className="w-5 h-5 text-sky-600" />
                     AI 錯題情境短文與克漏字
                   </h2>
@@ -3641,7 +3607,7 @@ const handleExpandEntry = useCallback(
                     setSelectedStoryWords(refreshed);
                     triggerToast('已重新抓取最需加強的單字');
                   }}
-                  className="text-xs px-3 py-1.5 rounded-xl bg-sky-50 text-sky-700 hover:bg-sky-100 font-medium inline-flex items-center gap-1 transition"
+                  className="text-xs px-3 py-1.5 rounded-xl bg-sky-50 text-sky-700 hover:bg-sky-100 font-semibold inline-flex items-center gap-1 transition"
                 >
                   <RefreshCw className="w-3.5 h-3.5" /> 自動抓錯題
                 </button>
@@ -3653,7 +3619,7 @@ const handleExpandEntry = useCallback(
                   <button
                     type="button"
                     onClick={() => setShowWordPicker((v) => !v)}
-                    className="text-sky-600 hover:text-sky-800 font-medium inline-flex items-center gap-1"
+                    className="text-sky-600 hover:text-sky-800 font-semibold inline-flex items-center gap-1"
                   >
                     <Plus className="w-3.5 h-3.5" />
                     {showWordPicker ? '收起單字庫' : '從單字本挑選'}
@@ -3687,7 +3653,7 @@ const handleExpandEntry = useCallback(
                 </div>
 
                 {showWordPicker && (
-                  <div className="p-3.5 rounded-2xl bg-[#F7FAFC] border border-sky-100 space-y-2">
+                  <div className="p-3.5 rounded-2xl bg-slate-50 border border-slate-200/80 space-y-2">
                     <p className="text-[11px] text-slate-500">點擊單字加入或移除（最多 8 個）：</p>
                     {totalDeckCount === 0 && history.length === 0 ? (
                       <p className="text-xs text-slate-400">
@@ -3719,7 +3685,7 @@ const handleExpandEntry = useCallback(
                               className={`px-2.5 py-1 rounded-lg text-xs border transition ${
                                 isSelected
                                   ? 'bg-sky-600 text-white border-sky-600'
-                                  : 'bg-white text-slate-600 border-sky-100 hover:border-sky-300'
+                                  : 'bg-white text-slate-600 border-slate-200 hover:border-sky-300'
                               }`}
                             >
                               {wordOption}
@@ -3732,8 +3698,8 @@ const handleExpandEntry = useCallback(
                 )}
               </div>
 
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-1 border-t border-sky-50">
-                <div className="flex items-center gap-1.5 overflow-x-auto pb-1 sm:pb-0">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-1 border-t border-slate-100">
+                <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-1 sm:pb-0">
                   {STORY_TOPICS.map((t) => (
                     <button
                       key={t}
@@ -3754,7 +3720,7 @@ const handleExpandEntry = useCallback(
                   type="button"
                   onClick={handleGenerateStory}
                   disabled={storyLoading || selectedStoryWords.length === 0}
-                  className="px-5 py-2.5 bg-gradient-to-r from-sky-500 to-blue-600 text-white text-sm font-medium rounded-2xl hover:opacity-95 disabled:opacity-40 shadow-sm shadow-sky-600/20 inline-flex items-center justify-center gap-1.5 shrink-0 transition"
+                  className="px-5 py-2.5 bg-gradient-to-r from-sky-500 to-blue-600 text-white text-sm font-semibold rounded-2xl hover:opacity-95 disabled:opacity-40 shadow-sm shadow-sky-600/20 inline-flex items-center justify-center gap-1.5 shrink-0 transition"
                 >
                   <Sparkles className="w-4 h-4" />
                   {storyLoading ? 'AI 編寫短文中...' : '生成學測短文'}
@@ -3769,7 +3735,7 @@ const handleExpandEntry = useCallback(
             )}
 
             {storyLoading && (
-              <div className="bg-white rounded-3xl border border-sky-100 p-6 sm:p-8 space-y-4 animate-pulse">
+              <div className="bg-white rounded-3xl border border-slate-200/80 p-6 sm:p-8 space-y-4 animate-pulse">
                 <div className="h-6 w-2/3 bg-sky-100 rounded-xl" />
                 <div className="space-y-2.5 pt-2">
                   <div className="h-4 w-full bg-slate-100 rounded" />
@@ -3780,14 +3746,14 @@ const handleExpandEntry = useCallback(
             )}
 
             {!storyLoading && currentStory && (
-              <article className="bg-white rounded-3xl border border-sky-100 shadow-[0_8px_30px_rgba(14,116,144,0.05)] overflow-hidden">
-                <div className="p-6 sm:p-7 bg-gradient-to-b from-sky-50/80 to-white border-b border-sky-100 space-y-4">
+              <article className="bg-white rounded-3xl border border-slate-200/80 shadow-[0_8px_30px_rgba(14,116,144,0.06)] overflow-hidden">
+                <div className="p-6 sm:p-7 bg-gradient-to-b from-sky-50/80 to-white border-b border-slate-100 space-y-4">
                   <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div className="flex bg-sky-100/80 p-1 rounded-xl">
+                    <div className="flex bg-slate-100 p-1 rounded-xl">
                       <button
                         type="button"
                         onClick={() => setStoryViewMode('cloze')}
-                        className={`px-3 py-1 rounded-lg text-xs font-medium transition ${
+                        className={`px-3 py-1 rounded-lg text-xs font-semibold transition ${
                           storyViewMode === 'cloze' ? 'bg-white text-sky-700 shadow-2xs' : 'text-slate-600'
                         }`}
                       >
@@ -3796,7 +3762,7 @@ const handleExpandEntry = useCallback(
                       <button
                         type="button"
                         onClick={() => setStoryViewMode('read')}
-                        className={`px-3 py-1 rounded-lg text-xs font-medium transition ${
+                        className={`px-3 py-1 rounded-lg text-xs font-semibold transition ${
                           storyViewMode === 'read' ? 'bg-white text-sky-700 shadow-2xs' : 'text-slate-600'
                         }`}
                       >
@@ -3859,14 +3825,14 @@ const handleExpandEntry = useCallback(
                   )}
 
                   {showStoryTranslation && (
-                    <div className="p-4 rounded-2xl bg-[#F7FAFC] border border-sky-100 text-sm text-slate-600 leading-relaxed space-y-1">
+                    <div className="p-4 rounded-2xl bg-slate-50 border border-slate-200/70 text-sm text-slate-600 leading-relaxed space-y-1">
                       <p className="text-xs font-bold text-sky-700">全文翻譯｜</p>
                       <p>{currentStory.translation_zh}</p>
                     </div>
                   )}
 
                   {storyViewMode === 'cloze' && currentStory.cloze_items?.length > 0 && (
-                    <div className="pt-5 border-t border-sky-100 space-y-4">
+                    <div className="pt-5 border-t border-slate-100 space-y-4">
                       <div className="flex items-center justify-between">
                         <h4 className="text-sm font-bold text-slate-800">
                           克漏字選項作答（共 {currentStory.cloze_items.length} 題）
@@ -3889,7 +3855,7 @@ const handleExpandEntry = useCallback(
                               key={item.index}
                               onClick={() => setActiveBlankIdx(item.index)}
                               className={`p-4 rounded-2xl border transition ${
-                                isFocused ? 'bg-sky-50/50 border-sky-300' : 'bg-[#F7FAFC] border-sky-100'
+                                isFocused ? 'bg-sky-50/50 border-sky-300' : 'bg-slate-50/80 border-slate-200/70'
                               }`}
                             >
                               <div className="flex items-center justify-between mb-2.5">
@@ -3902,7 +3868,7 @@ const handleExpandEntry = useCallback(
                                     onMouseEnter={() => prefetchWord(item.base_word || item.answer)}
                                     onClick={(e) => {
                                       e.stopPropagation();
-                                      executeLookup(item.base_word || item.answer);
+                                      void executeLookup(item.base_word || item.answer);
                                     }}
                                     className="text-xs text-sky-600 hover:underline inline-flex items-center gap-0.5"
                                   >
@@ -3919,7 +3885,7 @@ const handleExpandEntry = useCallback(
                                   const isRightAnswer = opt.toLowerCase() === item.answer.toLowerCase();
 
                                   let optBtnStyle =
-                                    'bg-white border-sky-100 text-slate-700 hover:border-sky-300';
+                                    'bg-white border-slate-200 text-slate-700 hover:border-sky-300';
                                   if (!clozeSubmitted && isSelected) {
                                     optBtnStyle = 'bg-sky-600 border-sky-600 text-white font-semibold shadow-2xs';
                                   } else if (clozeSubmitted) {
@@ -4022,7 +3988,7 @@ const handleExpandEntry = useCallback(
             )}
 
             {savedStories.length > 1 && (
-              <div className="bg-white rounded-2xl border border-sky-100 p-4 space-y-2">
+              <div className="bg-white rounded-2xl border border-slate-200/80 p-4 space-y-2">
                 <p className="text-xs font-semibold text-slate-500">近期生成的短文紀錄：</p>
                 <div className="flex flex-wrap gap-2">
                   {savedStories.map((st) => (
@@ -4038,7 +4004,7 @@ const handleExpandEntry = useCallback(
                       className={`px-3 py-1.5 rounded-xl text-xs border transition ${
                         currentStory?.id === st.id
                           ? 'bg-sky-600 text-white border-sky-600 font-medium'
-                          : 'bg-[#F7FAFC] text-slate-600 border-sky-100 hover:border-sky-300'
+                          : 'bg-slate-50 text-slate-600 border-slate-200 hover:border-sky-300'
                       }`}
                     >
                       {st.title_zh || st.title_en}
@@ -4052,8 +4018,8 @@ const handleExpandEntry = useCallback(
 
         {/* ==================== 分頁六：單字本管理 ==================== */}
         {tab === 'deck' && (
-          <div className="space-y-4">
-            <div className="bg-white rounded-2xl border border-sky-100 shadow-[0_4px_20px_rgba(14,116,144,0.03)] p-4 flex flex-wrap items-center justify-between gap-3">
+          <div className="space-y-4 animate-fade-up">
+            <div className="bg-white rounded-2xl border border-slate-200/80 shadow-[0_4px_20px_rgba(14,116,144,0.04)] p-4 flex flex-wrap items-center justify-between gap-3">
               <div className="flex items-center gap-2.5 min-w-0">
                 <div className="w-9 h-9 rounded-xl bg-sky-50 text-sky-600 flex items-center justify-center shrink-0">
                   <FileJson className="w-4 h-4" />
@@ -4094,15 +4060,24 @@ const handleExpandEntry = useCallback(
             </div>
 
             {totalDeckCount > 0 && (
-              <div className="bg-gradient-to-br from-sky-600 to-blue-700 text-white rounded-3xl p-5 shadow-[0_10px_28px_rgba(2,132,199,0.22)] space-y-4">
+              <div className="bg-gradient-to-br from-sky-600 via-blue-600 to-indigo-700 text-white rounded-3xl p-5 shadow-[0_12px_32px_rgba(2,132,199,0.25)] space-y-4">
                 <div className="flex items-center justify-between gap-2">
-                  <div className="flex items-center gap-2">
-                    <div className="w-8 h-8 rounded-xl bg-white/15 flex items-center justify-center">
-                      <Headphones className="w-4 h-4 text-sky-100" />
+                  <div className="flex items-center gap-2.5">
+                    <div className="w-9 h-9 rounded-xl bg-white/15 flex items-center justify-center">
+                      <Headphones className="w-4.5 h-4.5 text-sky-100" />
                     </div>
                     <div>
-                      <h2 className="text-sm font-bold tracking-tight">通勤自動語音連播</h2>
-                      <p className="text-[11px] text-sky-100/85">
+                      <div className="flex items-center gap-2">
+                        <h2 className="text-sm font-bold tracking-tight">通勤自動語音連播</h2>
+                        {isCommutePlaying && (
+                          <span className="inline-flex items-end gap-0.5 h-3">
+                            <span className="w-0.5 h-2 bg-white rounded-full animate-pulse" />
+                            <span className="w-0.5 h-3 bg-sky-200 rounded-full animate-pulse" />
+                            <span className="w-0.5 h-1.5 bg-white rounded-full animate-pulse" />
+                          </span>
+                        )}
+                      </div>
+                      <p className="text-[11px] text-sky-100/85 tabular-nums">
                         {isCommutePlaying
                           ? `正在朗讀第 ${(commuteIndex % Math.max(1, filteredDeckList.length)) + 1} / ${filteredDeckList.length} 字 · ${commuteStageLabel}`
                           : `循環播放目前篩選清單（共 ${filteredDeckList.length} 字）`}
@@ -4210,10 +4185,10 @@ const handleExpandEntry = useCallback(
                     setCommuteIndex(0);
                   }}
                   placeholder="搜尋已收藏的英文或中文..."
-                  className="w-full pl-10 pr-4 py-2.5 text-sm bg-white border border-sky-200/90 rounded-2xl focus:outline-none focus:ring-2 focus:ring-sky-500/30 focus:border-sky-500"
+                  className="w-full pl-10 pr-4 py-2.5 text-sm bg-white border border-slate-200/90 rounded-2xl focus:outline-none focus:ring-2 focus:ring-sky-500/25 focus:border-sky-500"
                 />
               </div>
-              <div className="flex gap-1.5 overflow-x-auto">
+              <div className="flex gap-1.5 overflow-x-auto no-scrollbar">
                 {[
                   { id: 'all', label: '全部' },
                   { id: 'new', label: '新字彙' },
@@ -4230,7 +4205,7 @@ const handleExpandEntry = useCallback(
                     className={`px-3.5 py-2 rounded-2xl text-xs font-medium border transition shrink-0 ${
                       deckFilter === f.id
                         ? 'bg-sky-600 text-white border-sky-600'
-                        : 'bg-white text-slate-600 border-sky-100 hover:bg-sky-50'
+                        : 'bg-white text-slate-600 border-slate-200/80 hover:bg-sky-50'
                     }`}
                   >
                     {f.label}
@@ -4240,7 +4215,7 @@ const handleExpandEntry = useCallback(
             </div>
 
             {filteredDeckList.length === 0 ? (
-              <div className="bg-white rounded-3xl border border-sky-100 p-12 text-center text-sm text-slate-500">
+              <div className="bg-white rounded-3xl border border-slate-200/80 p-12 text-center text-sm text-slate-500">
                 {totalDeckCount === 0
                   ? '單字本還是空的，可以到「7000字」或「易混淆」按級別批量收錄單字，或從上方匯入備份檔！'
                   : '沒有符合篩選條件的單字。'}
@@ -4259,24 +4234,14 @@ const handleExpandEntry = useCallback(
                       className={`p-4 rounded-2xl border transition flex items-center justify-between gap-3 ${
                         isCurrentPlayingRow
                           ? 'bg-sky-50/90 border-sky-400 shadow-sm'
-                          : 'bg-white border-sky-100 shadow-[0_2px_10px_rgba(14,116,144,0.03)] hover:border-sky-300'
+                          : 'bg-white border-slate-200/80 shadow-2xs hover:border-sky-300'
                       }`}
                     >
                       <div
                         onClick={() => {
                           stopCommutePlayer();
-                          const key = item.entry.word.toLowerCase();
-                          if (cacheRef.current[key]) {
-                            setCurrentEntry(cacheRef.current[key]);
-                            setTab('dict');
-                            window.scrollTo({ top: 0, behavior: 'smooth' });
-                          } else if (isLegacyThinEntry(item.entry)) {
-                            void executeLookup(item.entry.word, true);
-                          } else {
-                            setCurrentEntry(item.entry);
-                            setTab('dict');
-                            window.scrollTo({ top: 0, behavior: 'smooth' });
-                          }
+                          setDetailsError('');
+                          void executeLookup(item.entry.word, false);
                         }}
                         className="flex-1 cursor-pointer min-w-0"
                       >
@@ -4352,7 +4317,7 @@ const handleExpandEntry = useCallback(
                 <X className="w-4 h-4" />
               </button>
             </div>
-            <div className="p-3.5 rounded-2xl bg-[#F7FAFC] border border-sky-100 space-y-1.5 text-xs sm:text-sm">
+            <div className="p-3.5 rounded-2xl bg-slate-50 border border-slate-200/70 space-y-1.5 text-xs sm:text-sm">
               <p className="text-slate-600 truncate">
                 <span className="font-semibold text-slate-800">檔案名稱：</span>
                 {pendingBackup.fileName}
@@ -4395,7 +4360,7 @@ const handleExpandEntry = useCallback(
         </div>
       )}
 
-     {/* PWA 手機安裝教學彈窗 */}
+      {/* PWA 手機安裝教學彈窗 */}
       {showInstallModal && (
         <div
           onClick={() => setShowInstallModal(false)}
@@ -4416,14 +4381,14 @@ const handleExpandEntry = useCallback(
               </button>
             </div>
             <div className="space-y-3 text-xs sm:text-sm">
-              <div className="p-3.5 rounded-2xl bg-[#F7FAFC] border border-sky-100 space-y-1">
+              <div className="p-3.5 rounded-2xl bg-slate-50 border border-slate-200/70 space-y-1">
                 <p className="font-bold text-sky-800">iPhone / iPad（Safari 瀏覽器）</p>
                 <p className="text-slate-600 leading-relaxed">
                   1. 點擊工具列的 <Share className="w-3.5 h-3.5 inline mx-0.5 text-sky-600" />{' '}
                   <strong>「分享」</strong>，再選擇<strong>「加入主畫面」</strong>。
                 </p>
               </div>
-              <div className="p-3.5 rounded-2xl bg-[#F7FAFC] border border-sky-100 space-y-1">
+              <div className="p-3.5 rounded-2xl bg-slate-50 border border-slate-200/70 space-y-1">
                 <p className="font-bold text-sky-800">Android 手機（Chrome 瀏覽器）</p>
                 <p className="text-slate-600 leading-relaxed">
                   1. 點擊右上角 <strong>「⋮」</strong> 選單，選擇<strong>「安裝應用程式」</strong>。
@@ -4441,8 +4406,44 @@ const handleExpandEntry = useCallback(
         </div>
       )}
 
+      {/* 手機版固定底部導覽列 */}
+      <nav className="sm:hidden fixed bottom-0 inset-x-0 z-30 bg-white/92 backdrop-blur-xl border-t border-slate-200/80 pb-safe shadow-[0_-6px_24px_rgba(15,23,42,0.06)]">
+        <div className="grid grid-cols-6 gap-0.5 px-1.5 py-1.5">
+          {navItems.map((item) => {
+            const Icon = item.icon;
+            const active = tab === item.id;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => {
+                  if (item.id !== 'deck') stopCommutePlayer();
+                  setTab(item.id);
+                  if (item.id === 'review') resetCardInteractionState();
+                }}
+                className={`relative flex flex-col items-center justify-center py-1.5 rounded-xl transition ${
+                  active ? 'text-sky-600 bg-sky-50/90' : 'text-slate-500'
+                }`}
+              >
+                <div className="relative">
+                  <Icon className={`w-4.5 h-4.5 ${active ? 'stroke-[2.3]' : ''}`} />
+                  {'badge' in item && item.badge > 0 && (
+                    <span className="absolute -top-1.5 -right-2.5 px-1 min-w-[16px] h-4 flex items-center justify-center text-[9px] font-bold rounded-full bg-rose-500 text-white tabular-nums">
+                      {item.badge > 99 ? '99+' : item.badge}
+                    </span>
+                  )}
+                </div>
+                <span className={`text-[10px] mt-0.5 ${active ? 'font-bold' : 'font-medium'}`}>
+                  {item.label}
+                </span>
+              </button>
+            );
+          })}
+        </div>
+      </nav>
+
       {toast && (
-        <div className="fixed bottom-6 left-1/2 -translate-x-1/2 bg-sky-950 text-white text-xs sm:text-sm px-4.5 py-2.5 rounded-full shadow-lg z-30">
+        <div className="fixed bottom-24 sm:bottom-6 left-1/2 -translate-x-1/2 bg-slate-900/95 backdrop-blur-md text-white text-xs sm:text-sm px-4.5 py-2.5 rounded-full shadow-xl z-40 whitespace-nowrap">
           {toast}
         </div>
       )}
