@@ -12,6 +12,7 @@ interface CallAiJsonOptions {
   temperature?: number;
   maxRetries?: number;
   timeoutMs?: number;
+  maxTokens?: number;
 }
 
 const RETRYABLE_STATUS = new Set([408, 429, 500, 502, 503, 504]);
@@ -24,7 +25,8 @@ export async function callAiForJson<T = unknown>({
   messages,
   temperature = 0.7,
   maxRetries = 2,
-  timeoutMs = 8500,
+  timeoutMs = 15000,
+  maxTokens,
 }: CallAiJsonOptions): Promise<T> {
   const baseUrl = process.env.AI_BASE_URL?.trim();
   const apiKey = process.env.AI_API_KEY?.trim();
@@ -47,6 +49,16 @@ export async function callAiForJson<T = unknown>({
     const timer = setTimeout(() => controller.abort(), timeoutMs);
 
     try {
+      const payload: Record<string, unknown> = {
+        model: modelToUse,
+        response_format: { type: 'json_object' },
+        temperature,
+        messages,
+      };
+      if (typeof maxTokens === 'number' && maxTokens > 0) {
+        payload.max_tokens = maxTokens;
+      }
+
       const response = await fetch(`${baseUrl}/chat/completions`, {
         method: 'POST',
         signal: controller.signal,
@@ -54,12 +66,7 @@ export async function callAiForJson<T = unknown>({
           'Content-Type': 'application/json',
           Authorization: `Bearer ${apiKey}`,
         },
-        body: JSON.stringify({
-          model: modelToUse,
-          response_format: { type: 'json_object' },
-          temperature,
-          messages,
-        }),
+        body: JSON.stringify(payload),
       });
 
       clearTimeout(timer);
@@ -71,7 +78,13 @@ export async function callAiForJson<T = unknown>({
           .replace(/^```json\s*/i, '')
           .replace(/```\s*$/i, '')
           .trim();
-        return JSON.parse(cleaned) as T;
+        const firstBrace = cleaned.indexOf('{');
+        const lastBrace = cleaned.lastIndexOf('}');
+        const jsonSlice =
+          firstBrace !== -1 && lastBrace > firstBrace
+            ? cleaned.slice(firstBrace, lastBrace + 1)
+            : cleaned;
+        return JSON.parse(jsonSlice) as T;
       }
 
       lastStatus = response.status;
