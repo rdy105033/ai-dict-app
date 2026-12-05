@@ -14,6 +14,13 @@ import {
   type ConfusableGroup,
   type ConfusableQuizQuestion,
 } from '@/data/confusables';
+import WordDetailCard, {
+  type WordEntry,
+  getPhonetic,
+  getExamples,
+  getGrammarSummary,
+  isLegacyThinEntry,
+} from '@/components/WordDetailCard';
 import {
   Search,
   Volume2,
@@ -56,61 +63,6 @@ import {
   Scale,
   Shuffle,
 } from 'lucide-react';
-
-interface Definition {
-  pos: string;
-  meaning_zh: string;
-  usage_tip?: string;
-  examples?: { en: string; zh: string }[];
-}
-
-interface CollocationItem {
-  phrase: string;
-  meaning_zh: string;
-  example_en?: string;
-}
-
-interface GrammarRuleItem {
-  tag?: string;
-  rule: string;
-  bad_example?: string;
-  good_example?: string;
-}
-
-interface SynonymItem {
-  word: string;
-  level?: string;
-  meaning_zh?: string;
-  nuance: string;
-}
-
-interface AntonymItem {
-  word: string;
-  meaning_zh: string;
-  nuance?: string;
-}
-
-interface ExampleSentence {
-  tag?: string;
-  en: string;
-  zh: string;
-}
-
-interface WordEntry {
-  word: string;
-  lemma: string;
-  corrected_from: string | null;
-  phonetic_kk?: string;
-  phonetic_us?: string;
-  ceec_level?: string;
-  word_forms?: string;
-  definitions: Definition[];
-  collocations?: (CollocationItem | string)[];
-  synonyms?: SynonymItem[];
-  antonyms?: AntonymItem[];
-  grammar_usage?: (GrammarRuleItem | string)[];
-  examples?: ExampleSentence[];
-}
 
 interface FlashcardItem {
   entry: WordEntry;
@@ -172,7 +124,7 @@ interface BeforeInstallPromptEvent extends Event {
   userChoice: Promise<{ outcome: 'accepted' | 'dismissed' }>;
 }
 
-const CACHE_KEY = 'ai_dict_cache_v4';
+const CACHE_KEY = 'ai_dict_cache_v5';
 const DECK_KEY = 'ai_dict_deck_v1';
 const HISTORY_KEY = 'ai_dict_history_v1';
 const STORIES_KEY = 'ai_dict_stories_v1';
@@ -308,15 +260,6 @@ function getCardStatusBadge(state: number) {
   }
 }
 
-function getPhonetic(entry: WordEntry): string {
-  return entry.phonetic_kk || entry.phonetic_us || '';
-}
-
-function getExamples(entry: WordEntry): ExampleSentence[] {
-  if (entry.examples && entry.examples.length > 0) return entry.examples;
-  return entry.definitions?.[0]?.examples || [];
-}
-
 function formatPosForSpeech(pos: string): string {
   const clean = pos.toLowerCase().replace(/\./g, '').trim();
   const map: Record<string, string> = {
@@ -331,18 +274,6 @@ function formatPosForSpeech(pos: string): string {
     pron: '代名詞',
   };
   return map[clean] || '';
-}
-
-function isLegacyThinEntry(entry: WordEntry): boolean {
-  const colCount = entry.collocations?.length || 0;
-  const synCount = entry.synonyms?.length || 0;
-  const gramCount = entry.grammar_usage?.length || 0;
-  const exCount = getExamples(entry).length;
-  return colCount < 3 || synCount < 2 || gramCount < 2 || exCount < 2 || !entry.word_forms;
-}
-
-function getGrammarSummary(item: GrammarRuleItem | string): string {
-  return typeof item === 'string' ? item : item.rule;
 }
 
 export default function DictionaryApp() {
@@ -904,7 +835,7 @@ export default function DictionaryApp() {
       setCurrentEntry(data);
       updateHistory(data.word.toLowerCase());
       if (force) {
-        triggerToast(`已重新深度解析「${data.word}」`);
+        triggerToast(`已生成「${data.word}」的完整高中詳解`);
       }
     } catch (err) {
       setError(err instanceof Error ? err.message : '查詢失敗');
@@ -953,7 +884,6 @@ export default function DictionaryApp() {
     [fetchWordEntry]
   );
 
-  // ==================== 7000 單字 ====================
   const all7000Words = useMemo(() => {
     const map = new Map<string, GsatWordItem>();
     [...extra7000Words, ...INITIAL_GSAT_7000_WORDS].forEach((item) => {
@@ -1105,7 +1035,6 @@ export default function DictionaryApp() {
     }
   };
 
-  // ==================== 易混淆字與動詞片語 ====================
   const allConfusableGroups = useMemo(() => {
     if (confusableShuffleSeed === 0) {
       return [...extraConfusables, ...INITIAL_CONFUSABLE_GROUPS];
@@ -1279,7 +1208,6 @@ export default function DictionaryApp() {
     };
   }, [drillSubmitted, drillQuestions, drillAnswers]);
 
-  // ==================== OCR ====================
   const handleOcrFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     e.target.value = '';
@@ -1504,7 +1432,6 @@ export default function DictionaryApp() {
     }
   };
 
-  // ==================== FSRS 複習 ====================
   const dueCards = useMemo(() => {
     return Object.values(deck)
       .filter((item) => new Date(item.fsrsCard.due).getTime() <= nowTick)
@@ -1638,7 +1565,6 @@ export default function DictionaryApp() {
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [tab, activeReview, reviewMode, flipped, handleGrade, speak]);
 
-  // ==================== 單字本與通勤播放 ====================
   const filteredDeckList = useMemo(() => {
     return Object.values(deck)
       .filter((item) => {
@@ -1939,7 +1865,7 @@ export default function DictionaryApp() {
         <div className="bg-gradient-to-r from-sky-600 to-blue-600 text-white text-xs py-1.5 px-4 text-center flex items-center justify-center gap-2 shadow-xs">
           <Loader2 className="w-3.5 h-3.5 animate-spin" />
           <span>
-            正在背景高速並發補齊完整 5 大區塊解析（{enrichingProgress.done}/{enrichingProgress.total}）...
+            正在背景高速並發補齊完整高中辭典詳解（{enrichingProgress.done}/{enrichingProgress.total}）...
           </span>
         </div>
       )}
@@ -1962,4 +1888,2156 @@ export default function DictionaryApp() {
                   <button
                     type="button"
                     onClick={() => setQuery('')}
-                    classNa
+                    className="absolute right-3 top-3.5 text-slate-400 hover:text-sky-600 p-0.5 rounded-full hover:bg-sky-50"
+                    title="清除輸入"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                )}
+              </div>
+
+              <input
+                ref={ocrFileInputRef}
+                type="file"
+                accept="image/*"
+                onChange={handleOcrFileChange}
+                className="hidden"
+              />
+
+              <button
+                type="button"
+                onClick={() => ocrFileInputRef.current?.click()}
+                disabled={ocrLoading}
+                title="拍下考卷或英文文章，批量抓取核心單字"
+                className="px-3.5 py-3 bg-white border border-sky-200/90 text-sky-700 hover:bg-sky-50 hover:border-sky-300 font-medium rounded-2xl shadow-[0_4px_20px_rgba(14,116,144,0.04)] transition shrink-0 flex items-center gap-1.5 active:scale-[0.98]"
+              >
+                {ocrLoading ? (
+                  <Loader2 className="w-5 h-5 animate-spin text-sky-600" />
+                ) : (
+                  <Camera className="w-5 h-5 text-sky-600" />
+                )}
+                <span className="hidden sm:inline text-sm">拍照抓字</span>
+              </button>
+
+              <button
+                type="submit"
+                disabled={loading || !query.trim()}
+                className="px-5 py-3 bg-gradient-to-r from-sky-500 to-blue-600 text-white font-medium rounded-2xl hover:opacity-95 disabled:opacity-40 shadow-sm shadow-sky-600/20 transition shrink-0 active:scale-[0.98]"
+              >
+                查詢
+              </button>
+            </form>
+
+            {history.length > 0 && (
+              <div className="flex items-center gap-2 overflow-x-auto pb-4 mb-2">
+                <span className="text-xs text-slate-400 shrink-0 flex items-center gap-1">
+                  <Clock className="w-3.5 h-3.5 text-sky-500" /> 最近：
+                </span>
+                {history.map((wordItem) => (
+                  <button
+                    key={wordItem}
+                    onMouseEnter={() => prefetchWord(wordItem)}
+                    onClick={() => executeLookup(wordItem)}
+                    className={`px-3 py-1 rounded-full text-xs border transition shrink-0 ${
+                      currentEntry?.word.toLowerCase() === wordItem
+                        ? 'bg-sky-600 border-sky-600 text-white font-medium shadow-2xs'
+                        : 'bg-white border-sky-200/80 text-slate-600 hover:border-sky-400 hover:text-sky-700'
+                    }`}
+                  >
+                    {wordItem}
+                  </button>
+                ))}
+              </div>
+            )}
+
+            {ocrError && (
+              <div className="p-4 mb-4 bg-rose-50 text-rose-700 rounded-2xl border border-rose-200 text-sm flex items-center justify-between gap-2">
+                <span>{ocrError}</span>
+                <button type="button" onClick={() => setOcrError('')} className="text-rose-500">
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+            )}
+
+            {ocrLoading && (
+              <div className="mb-6 bg-white rounded-3xl border border-sky-200 shadow-[0_8px_30px_rgba(14,116,144,0.06)] p-6 text-center space-y-3">
+                <Loader2 className="w-8 h-8 text-sky-600 animate-spin mx-auto" />
+                <p className="text-sm font-bold text-slate-800">正在掃描圖片並萃取出學測核心單字...</p>
+                <p className="text-xs text-slate-400">AI 正在分析上下文語意與 Level 3–6 字彙分級</p>
+              </div>
+            )}
+
+            {!ocrLoading && ocrResult && (
+              <section className="mb-6 bg-white rounded-3xl border border-sky-200/90 shadow-[0_8px_30px_rgba(14,116,144,0.06)] overflow-hidden">
+                <div className="p-5 sm:p-6 bg-gradient-to-r from-sky-50 to-blue-50/60 border-b border-sky-100 flex items-start justify-between gap-3">
+                  <div className="flex items-start gap-3">
+                    {ocrPreviewUrl && (
+                      <img
+                        src={ocrPreviewUrl}
+                        alt="掃描圖片縮圖"
+                        className="w-14 h-14 rounded-xl object-cover border border-sky-200 shrink-0 bg-white"
+                      />
+                    )}
+                    <div>
+                      <div className="flex items-center gap-2">
+                        <span className="px-2 py-0.5 rounded-md bg-sky-600 text-white text-[11px] font-bold">
+                          拍照 OCR 萃取
+                        </span>
+                        <span className="text-xs text-slate-500">
+                          共抓出 {ocrResult.extracted_words.length} 個核心單字
+                        </span>
+                      </div>
+                      <p className="text-sm font-semibold text-slate-800 mt-1.5">{ocrResult.summary_zh}</p>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setOcrResult(null);
+                      setOcrPreviewUrl(null);
+                    }}
+                    className="p-1.5 rounded-full text-slate-400 hover:text-slate-700 hover:bg-white/80 shrink-0"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
+
+                <div className="p-5 sm:p-6 space-y-4">
+                  <div className="flex items-center justify-between text-xs">
+                    <span className="text-slate-500">
+                      已勾選 <strong className="text-sky-700">{selectedOcrCount}</strong> 個單字準備加入單字本
+                    </span>
+                    <div className="flex gap-3">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const all: Record<string, boolean> = {};
+                          ocrResult.extracted_words.forEach((item) => {
+                            const k = item.word.trim().toLowerCase();
+                            if (!deck[k]) all[k] = true;
+                          });
+                          setOcrSelectedKeys(all);
+                        }}
+                        className="text-sky-600 hover:underline font-medium"
+                      >
+                        全選新單字
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setOcrSelectedKeys({})}
+                        className="text-slate-400 hover:text-slate-600"
+                      >
+                        清除勾選
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="space-y-2 max-h-[380px] overflow-y-auto pr-1">
+                    {ocrResult.extracted_words.map((item, idx) => {
+                      const key = item.word.trim().toLowerCase();
+                      const alreadyInDeck = Boolean(deck[key]);
+                      const isChecked = Boolean(ocrSelectedKeys[key]);
+
+                      return (
+                        <div
+                          key={`${key}-${idx}`}
+                          onMouseEnter={() => prefetchWord(item.word)}
+                          onClick={() => {
+                            if (alreadyInDeck) return;
+                            setOcrSelectedKeys((prev) => ({ ...prev, [key]: !prev[key] }));
+                          }}
+                          className={`p-3.5 rounded-2xl border transition flex items-start justify-between gap-3 ${
+                            alreadyInDeck
+                              ? 'bg-slate-50/70 border-slate-200/70 opacity-75'
+                              : isChecked
+                                ? 'bg-sky-50/70 border-sky-300 cursor-pointer'
+                                : 'bg-white border-sky-100 hover:border-sky-200 cursor-pointer'
+                          }`}
+                        >
+                          <div className="flex items-start gap-3 min-w-0">
+                            <div className="mt-0.5 shrink-0">
+                              {alreadyInDeck ? (
+                                <span className="w-5 h-5 rounded-md bg-teal-100 text-teal-700 flex items-center justify-center">
+                                  <Check className="w-3.5 h-3.5" />
+                                </span>
+                              ) : (
+                                <span
+                                  className={`w-5 h-5 rounded-md border flex items-center justify-center transition ${
+                                    isChecked
+                                      ? 'bg-sky-600 border-sky-600 text-white'
+                                      : 'bg-white border-slate-300'
+                                  }`}
+                                >
+                                  {isChecked && <Check className="w-3.5 h-3.5" />}
+                                </span>
+                              )}
+                            </div>
+                            <div className="min-w-0">
+                              <div className="flex items-center gap-2 flex-wrap">
+                                <span className="font-bold text-base text-slate-900">{item.word}</span>
+                                {item.original_in_text &&
+                                  item.original_in_text.toLowerCase() !== key && (
+                                    <span className="text-xs text-slate-400">
+                                      (原文: {item.original_in_text})
+                                    </span>
+                                  )}
+                                <span className="px-1.5 py-0.5 text-[11px] font-bold bg-sky-100 text-sky-700 rounded">
+                                  {item.pos}
+                                </span>
+                                {item.ceec_level && (
+                                  <span className="px-2 py-0.5 text-[11px] font-medium bg-indigo-50 text-indigo-700 rounded-full">
+                                    {item.ceec_level}
+                                  </span>
+                                )}
+                              </div>
+                              <p className="text-sm text-slate-700 mt-1">{item.context_meaning_zh}</p>
+                              {item.example_from_text && (
+                                <p className="text-xs text-slate-400 italic mt-1 line-clamp-2">
+                                  “{item.example_from_text}”
+                                </p>
+                              )}
+                            </div>
+                          </div>
+
+                          <div onClick={(e) => e.stopPropagation()} className="flex items-center gap-1 shrink-0">
+                            <button
+                              type="button"
+                              onClick={() => speak(item.word)}
+                              className="p-1.5 text-slate-400 hover:text-sky-600 rounded-lg hover:bg-white"
+                            >
+                              <Volume2 className="w-4 h-4" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => executeLookup(item.word)}
+                              className="px-2.5 py-1 text-xs font-medium text-sky-700 bg-white border border-sky-200 rounded-xl hover:bg-sky-50 inline-flex items-center gap-0.5"
+                            >
+                              詳解 <ArrowUpRight className="w-3 h-3" />
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+
+                  <div className="flex gap-2.5 pt-2">
+                    <button
+                      type="button"
+                      onClick={() => ocrFileInputRef.current?.click()}
+                      className="px-4 py-3 rounded-2xl bg-slate-100 text-slate-700 text-xs sm:text-sm font-medium hover:bg-slate-200 transition shrink-0"
+                    >
+                      重拍一張
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleBatchAddOcrWords}
+                      disabled={selectedOcrCount === 0}
+                      className="flex-1 py-3 bg-gradient-to-r from-sky-500 to-blue-600 text-white text-sm font-medium rounded-2xl hover:opacity-95 disabled:opacity-40 shadow-sm flex items-center justify-center gap-1.5 transition"
+                    >
+                      <BookmarkPlus className="w-4 h-4" /> 批量加入單字本（{selectedOcrCount} 字）
+                    </button>
+                  </div>
+                </div>
+              </section>
+            )}
+
+            {error && (
+              <div className="p-4 mb-4 bg-rose-50 text-rose-700 rounded-2xl border border-rose-200 text-sm">
+                {error}
+              </div>
+            )}
+
+            {loading && (
+              <div className="bg-white rounded-3xl shadow-[0_8px_30px_rgba(14,116,144,0.06)] border border-sky-100 p-6 sm:p-8 space-y-6">
+                <div className="flex justify-between items-center border-b border-sky-50 pb-5">
+                  <div className="space-y-2">
+                    <div className="flex items-center gap-3">
+                      <h2 className="text-3xl font-extrabold text-slate-900 tracking-tight">{query}</h2>
+                      <button
+                        type="button"
+                        onClick={() => speak(query)}
+                        className="p-2 rounded-full bg-sky-100 text-sky-700 hover:bg-sky-200 transition"
+                      >
+                        <Volume2 className="w-5 h-5" />
+                      </button>
+                    </div>
+                    <p className="text-xs text-sky-600 flex items-center gap-1.5">
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      正在編寫百科級高中解析（字族、6–8組搭配、5–6同意字、4–5反義字、5–7文法考點與小測驗）...
+                    </p>
+                  </div>
+                </div>
+                <div className="space-y-3 animate-pulse">
+                  <div className="h-4 w-28 bg-sky-100 rounded" />
+                  <div className="h-5 w-3/4 bg-slate-200 rounded" />
+                  <div className="h-5 w-2/3 bg-slate-100 rounded" />
+                </div>
+                <div className="grid grid-cols-2 gap-3 animate-pulse">
+                  <div className="h-20 bg-sky-50/70 rounded-2xl" />
+                  <div className="h-20 bg-sky-50/70 rounded-2xl" />
+                </div>
+              </div>
+            )}
+
+            {!loading && currentEntry && (
+              <WordDetailCard
+                key={currentEntry.word}
+                entry={currentEntry}
+                isInDeck={Boolean(deck[currentEntry.word.toLowerCase()])}
+                onToggleDeck={toggleDeckWord}
+                onLookup={executeLookup}
+                onPrefetch={prefetchWord}
+                onSpeak={speak}
+              />
+            )}
+
+            {!loading && !currentEntry && !error && !ocrResult && !ocrLoading && (
+              <div className="space-y-4">
+                {deckStats.total > 0 && (
+                  <div className="grid grid-cols-3 gap-2.5">
+                    <button
+                      type="button"
+                      onClick={() => setTab('deck')}
+                      className="bg-white rounded-2xl border border-sky-100 p-3.5 text-left hover:border-sky-300 transition shadow-2xs"
+                    >
+                      <p className="text-[11px] text-slate-400 font-medium">單字本收錄</p>
+                      <p className="text-xl font-extrabold text-slate-900 mt-0.5">
+                        {deckStats.total} <span className="text-xs font-normal text-slate-400">字</span>
+                      </p>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setTab('review');
+                        resetCardInteractionState();
+                      }}
+                      className="bg-white rounded-2xl border border-sky-100 p-3.5 text-left hover:border-sky-300 transition shadow-2xs"
+                    >
+                      <p className="text-[11px] text-slate-400 font-medium">今日待複習</p>
+                      <p
+                        className={`text-xl font-extrabold mt-0.5 ${
+                          deckStats.due > 0 ? 'text-rose-600' : 'text-teal-600'
+                        }`}
+                      >
+                        {deckStats.due} <span className="text-xs font-normal text-slate-400">字</span>
+                      </p>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => setTab('deck')}
+                      className="bg-white rounded-2xl border border-sky-100 p-3.5 text-left hover:border-sky-300 transition shadow-2xs"
+                    >
+                      <p className="text-[11px] text-slate-400 font-medium">已熟記字彙</p>
+                      <p className="text-xl font-extrabold text-sky-700 mt-0.5">
+                        {deckStats.mastered}{' '}
+                        <span className="text-xs font-normal text-slate-400">字</span>
+                      </p>
+                    </button>
+                  </div>
+                )}
+
+                <div className="bg-white rounded-3xl border border-sky-100 shadow-[0_8px_30px_rgba(14,116,144,0.04)] p-10 text-center space-y-4">
+                  <div className="w-12 h-12 rounded-2xl bg-gradient-to-br from-sky-50 to-blue-100 text-sky-600 flex items-center justify-center mx-auto">
+                    <Sparkles className="w-6 h-6" />
+                  </div>
+                  <div className="space-y-1">
+                    <p className="text-slate-800 font-semibold text-base">
+                      輸入單字查詢，或拍下考卷批量抓字
+                    </p>
+                    <p className="text-xs text-slate-400">
+                      涵蓋音節切分、字根字族、6–8 組搭配詞、5–6 個同意字、4–5 個反義字、5–7 條文法與隨堂驗收
+                    </p>
+                  </div>
+                  <div className="flex flex-wrap justify-center gap-2 pt-1">
+                    {['addicted', 'adapt', 'alleviate', 'take for granted'].map((sample) => (
+                      <button
+                        key={sample}
+                        onMouseEnter={() => prefetchWord(sample)}
+                        onClick={() => executeLookup(sample)}
+                        className="px-3.5 py-1.5 rounded-full bg-sky-50 hover:bg-sky-100 text-sky-700 text-xs font-medium transition"
+                      >
+                        {sample}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              </div>
+            )}
+          </>
+        )}
+
+        {/* ==================== 分頁二：7000 單字 ==================== */}
+        {tab === 'vocab7000' && (
+          <div className="space-y-4">
+            <div className="flex gap-1.5 overflow-x-auto pb-1">
+              {CEEC_LEVEL_GROUPS.map((group) => {
+                const isSelected = selectedLevelGroup === group.id;
+                const groupItems = all7000Words.filter((w) => w.levelGroup === group.id);
+                const collectedInGroup = groupItems.filter((w) =>
+                  Boolean(deck[w.word.toLowerCase()])
+                ).length;
+
+                return (
+                  <button
+                    key={group.id}
+                    type="button"
+                    onClick={() => setSelectedLevelGroup(group.id)}
+                    className={`px-3.5 py-2.5 rounded-2xl border text-left transition shrink-0 ${
+                      isSelected
+                        ? 'bg-sky-600 border-sky-600 text-white shadow-sm shadow-sky-600/20'
+                        : 'bg-white border-sky-100 text-slate-700 hover:border-sky-300'
+                    }`}
+                  >
+                    <div className="text-xs font-bold">{group.shortLabel}</div>
+                    <div className={`text-[11px] mt-0.5 ${isSelected ? 'text-sky-100' : 'text-slate-400'}`}>
+                      已收 {collectedInGroup}/{groupItems.length}
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+
+            <div className="bg-white rounded-3xl border border-sky-100 shadow-[0_8px_30px_rgba(14,116,144,0.05)] p-5 sm:p-6 space-y-4">
+              <div>
+                <div className="flex items-center gap-2 flex-wrap">
+                  <h2 className="text-lg font-bold text-slate-900">{activeLevelMeta.label}</h2>
+                  <span className="px-2.5 py-0.5 rounded-full bg-sky-50 text-sky-700 border border-sky-200/80 text-xs font-semibold">
+                    {activeLevelMeta.targetBadge}
+                  </span>
+                </div>
+                <p className="text-xs sm:text-sm text-slate-500 mt-1.5 leading-relaxed">
+                  {activeLevelMeta.description}
+                </p>
+              </div>
+
+              <div className="space-y-3 pt-1 border-t border-sky-50">
+                <div className="flex items-center justify-between text-xs gap-2">
+                  <span className="text-slate-500">
+                    本級別收錄進度：
+                    <strong className="text-sky-700 ml-1">
+                      {currentLevelStats.collected} / {currentLevelStats.total} 字
+                    </strong>
+                  </span>
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setLatest7000Words([]);
+                        setVocab7000ShuffleSeed(Math.random() + 0.001);
+                        triggerToast('已重新隨機洗牌單字順序');
+                      }}
+                      className="px-2.5 py-1 rounded-lg bg-sky-50 text-sky-700 hover:bg-sky-100 font-medium inline-flex items-center gap-1 transition"
+                    >
+                      <Shuffle className="w-3 h-3" /> 洗牌
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setHideCollected7000((v) => !v)}
+                      className={`px-2.5 py-1 rounded-lg transition ${
+                        hideCollected7000
+                          ? 'bg-sky-100 text-sky-800 font-semibold'
+                          : 'text-slate-500 hover:bg-slate-100'
+                      }`}
+                    >
+                      {hideCollected7000 ? '✓ 僅顯示未收錄' : '隱藏已收錄'}
+                    </button>
+                  </div>
+                </div>
+
+                <div className="w-full h-1.5 bg-sky-100 rounded-full overflow-hidden">
+                  <div
+                    className="h-full bg-gradient-to-r from-sky-500 to-blue-600 transition-all duration-300"
+                    style={{
+                      width: `${
+                        currentLevelStats.total === 0
+                          ? 0
+                          : Math.round((currentLevelStats.collected / currentLevelStats.total) * 100)
+                      }%`,
+                    }}
+                  />
+                </div>
+
+                <div className="flex flex-wrap gap-2 pt-1">
+                  <button
+                    type="button"
+                    onClick={handleBatchAddLevelWords}
+                    className="flex-1 py-2.5 px-3.5 bg-gradient-to-r from-sky-500 to-blue-600 text-white text-xs sm:text-sm font-medium rounded-2xl hover:opacity-95 shadow-sm inline-flex items-center justify-center gap-1.5 transition"
+                  >
+                    <BookmarkPlus className="w-4 h-4" /> 隨機收藏 10 個未收錄單字
+                  </button>
+
+                  <button
+                    type="button"
+                    disabled={loadingMore7000}
+                    onClick={handleGenerateMore7000Words}
+                    className="py-2.5 px-4 bg-sky-50 text-sky-700 border border-sky-200/90 hover:bg-sky-100 text-xs sm:text-sm font-medium rounded-2xl disabled:opacity-50 inline-flex items-center justify-center gap-1.5 transition shrink-0"
+                  >
+                    {loadingMore7000 ? (
+                      <>
+                        <Loader2 className="w-4 h-4 animate-spin" /> 推薦中...
+                      </>
+                    ) : (
+                      <>
+                        <Sparkles className="w-4 h-4" /> AI 再推薦 10 字
+                      </>
+                    )}
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            {currentLevelWords.length === 0 ? (
+              <div className="bg-white rounded-3xl border border-sky-100 p-10 text-center space-y-3">
+                <p className="text-sm font-semibold text-slate-700">
+                  太棒了！本級別目前列表的單字你都已經收錄進單字本了。
+                </p>
+                <div className="flex justify-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setHideCollected7000(false)}
+                    className="px-4 py-2 rounded-xl bg-slate-100 text-slate-700 text-xs font-medium hover:bg-slate-200"
+                  >
+                    顯示全部單字
+                  </button>
+                  <button
+                    type="button"
+                    disabled={loadingMore7000}
+                    onClick={handleGenerateMore7000Words}
+                    className="px-4 py-2 rounded-xl bg-sky-600 text-white text-xs font-medium hover:bg-sky-700"
+                  >
+                    請 AI 再推薦 10 字
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <div className="space-y-2.5">
+                {currentLevelWords.map((item) => {
+                  const isCollected = Boolean(deck[item.word.toLowerCase()]);
+                  const isNewlyGenerated = latest7000Words.some(
+                    (w) => w.toLowerCase() === item.word.toLowerCase()
+                  );
+
+                  return (
+                    <div
+                      key={item.word}
+                      onMouseEnter={() => prefetchWord(item.word)}
+                      onTouchStart={() => prefetchWord(item.word)}
+                      className={`p-4 rounded-2xl border transition flex items-center justify-between gap-3 ${
+                        isCollected
+                          ? 'bg-teal-50/35 border-teal-200/80'
+                          : isNewlyGenerated
+                            ? 'bg-sky-50/40 border-sky-300 shadow-[0_2px_12px_rgba(14,116,144,0.06)]'
+                            : 'bg-white border-sky-100 shadow-[0_2px_10px_rgba(14,116,144,0.03)] hover:border-sky-300'
+                      }`}
+                    >
+                      <div onClick={() => executeLookup(item.word)} className="flex-1 cursor-pointer min-w-0">
+                        <div className="flex items-center gap-2 flex-wrap">
+                          {isNewlyGenerated && (
+                            <span className="px-2 py-0.5 text-[10px] font-bold bg-sky-600 text-white rounded-full">
+                              NEW
+                            </span>
+                          )}
+                          <span className="font-bold text-base sm:text-lg text-slate-900 hover:text-sky-700">
+                            {item.word}
+                          </span>
+                          <span className="px-1.5 py-0.5 text-[11px] font-bold bg-sky-100 text-sky-700 rounded">
+                            {item.pos}
+                          </span>
+                          <span className="px-2 py-0.5 text-[11px] font-medium bg-indigo-50 text-indigo-700 rounded-full">
+                            Level {item.exactLevel}
+                          </span>
+                          <span className="px-2 py-0.5 text-[11px] bg-amber-50 text-amber-800 rounded-full">
+                            {item.tag}
+                          </span>
+                        </div>
+                        <p className="text-sm text-slate-600 mt-1">{item.meaning_zh}</p>
+                      </div>
+
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => speak(item.word)}
+                          className="p-2 text-slate-400 hover:text-sky-600 rounded-xl hover:bg-sky-50 transition"
+                        >
+                          <Volume2 className="w-4 h-4" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => executeLookup(item.word)}
+                          className="px-2.5 py-1.5 text-xs font-medium text-sky-700 bg-sky-50 hover:bg-sky-100 rounded-xl inline-flex items-center gap-0.5 transition"
+                        >
+                          詳解 <ArrowUpRight className="w-3 h-3" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleToggle7000Word(item)}
+                          className={`px-3 py-1.5 rounded-xl text-xs font-medium inline-flex items-center gap-1 transition ${
+                            isCollected
+                              ? 'bg-teal-100/80 text-teal-800 hover:bg-teal-200/70'
+                              : 'bg-sky-600 text-white hover:bg-sky-700 shadow-2xs'
+                          }`}
+                        >
+                          {isCollected ? (
+                            <>
+                              <Check className="w-3.5 h-3.5" /> 已收錄
+                            </>
+                          ) : (
+                            <>
+                              <Plus className="w-3.5 h-3.5" /> 收錄
+                            </>
+                          )}
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* ==================== 分頁三：易混淆字與動詞片語 ==================== */}
+        {tab === 'confusable' && (
+          <div className="space-y-4">
+            <div className="bg-white rounded-3xl border border-sky-100 shadow-[0_8px_30px_rgba(14,116,144,0.05)] p-5 space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h2 className="text-base sm:text-lg font-bold text-slate-900 flex items-center gap-2">
+                    <Scale className="w-5 h-5 text-sky-600" />
+                    易混淆字＆動詞片語辨析特訓
+                  </h2>
+                  <p className="text-xs text-slate-500 mt-0.5">
+                    攻克學測詞彙題與克漏字最愛考的形近字與家族片語陷阱
+                  </p>
+                </div>
+
+                <div className="flex bg-sky-50 p-1 rounded-xl border border-sky-100">
+                  <button
+                    type="button"
+                    onClick={() => setConfusableSubTab('cards')}
+                    className={`px-3 py-1.5 rounded-lg text-xs font-medium transition ${
+                      confusableSubTab === 'cards' ? 'bg-white text-sky-700 shadow-2xs' : 'text-slate-600'
+                    }`}
+                  >
+                    辨析對照卡
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setConfusableSubTab('quiz');
+                      if (drillQuestions.length === 0) startConfusableDrill();
+                    }}
+                    className={`px-3 py-1.5 rounded-lg text-xs font-medium transition ${
+                      confusableSubTab === 'quiz' ? 'bg-white text-sky-700 shadow-2xs' : 'text-slate-600'
+                    }`}
+                  >
+                    5 題快問快答
+                  </button>
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-sky-50">
+                <div className="flex gap-1.5">
+                  {[
+                    { id: 'all', label: '全部題組' },
+                    { id: 'spelling', label: '形近易混淆字' },
+                    { id: 'phrasal', label: '高頻動詞片語' },
+                  ].map((cat) => (
+                    <button
+                      key={cat.id}
+                      type="button"
+                      onClick={() => {
+                        const nextCat = cat.id as 'all' | ConfusableCategory;
+                        setConfusableFilter(nextCat);
+                        if (confusableSubTab === 'quiz') startConfusableDrill(nextCat);
+                      }}
+                      className={`px-3 py-1.5 rounded-xl text-xs font-medium border transition ${
+                        confusableFilter === cat.id
+                          ? 'bg-sky-600 text-white border-sky-600'
+                          : 'bg-[#F7FAFC] text-slate-600 border-sky-100 hover:border-sky-300'
+                      }`}
+                    >
+                      {cat.label}
+                    </button>
+                  ))}
+                </div>
+
+                {confusableSubTab === 'cards' ? (
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setConfusableShuffleSeed(Math.random() + 0.001);
+                        triggerToast('已重新洗牌辨析題組順序');
+                      }}
+                      className="px-3 py-1.5 rounded-xl bg-slate-100 text-slate-700 hover:bg-slate-200 text-xs font-medium inline-flex items-center gap-1 transition"
+                    >
+                      <Shuffle className="w-3.5 h-3.5" /> 洗牌
+                    </button>
+                    <button
+                      type="button"
+                      disabled={loadingMoreConfusable}
+                      onClick={handleGenerateMoreConfusable}
+                      className="px-3.5 py-1.5 rounded-xl bg-sky-50 text-sky-700 border border-sky-200/90 hover:bg-sky-100 text-xs font-medium inline-flex items-center gap-1.5 disabled:opacity-50 transition"
+                    >
+                      {loadingMoreConfusable ? (
+                        <>
+                          <Loader2 className="w-3.5 h-3.5 animate-spin" /> AI 出題中...
+                        </>
+                      ) : (
+                        <>
+                          <Sparkles className="w-3.5 h-3.5" /> AI 再出一組
+                        </>
+                      )}
+                    </button>
+                  </div>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => startConfusableDrill()}
+                    className="px-3.5 py-1.5 rounded-xl bg-sky-50 text-sky-700 border border-sky-200/90 hover:bg-sky-100 text-xs font-medium inline-flex items-center gap-1.5 transition"
+                  >
+                    <RefreshCw className="w-3.5 h-3.5" /> 換 5 題新題目
+                  </button>
+                )}
+              </div>
+            </div>
+
+            {confusableSubTab === 'cards' && (
+              <div className="space-y-4">
+                {filteredConfusableGroups.map((group) => {
+                  const allInDeck = group.items.every((it) =>
+                    Boolean(deck[it.word.trim().toLowerCase()])
+                  );
+
+                  return (
+                    <article
+                      key={group.id}
+                      className="bg-white rounded-3xl border border-sky-100 shadow-[0_8px_30px_rgba(14,116,144,0.04)] overflow-hidden"
+                    >
+                      <div className="p-5 bg-gradient-to-r from-sky-50/90 to-white border-b border-sky-100 space-y-2.5">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div className="flex items-center gap-2 flex-wrap">
+                            <span
+                              className={`px-2.5 py-0.5 rounded-full text-[11px] font-semibold ${
+                                group.category === 'phrasal'
+                                  ? 'bg-indigo-50 text-indigo-700 border border-indigo-200/70'
+                                  : 'bg-sky-100/80 text-sky-800'
+                              }`}
+                            >
+                              {group.category === 'phrasal' ? '動詞片語組' : '形近辨析組'}
+                            </span>
+                            <h3 className="text-lg font-extrabold text-slate-900 tracking-tight">
+                              {group.title}
+                            </h3>
+                          </div>
+
+                          <button
+                            type="button"
+                            onClick={() => handleSaveConfusableItems(group.items)}
+                            className={`px-3 py-1.5 rounded-xl text-xs font-medium inline-flex items-center gap-1 transition ${
+                              allInDeck
+                                ? 'bg-teal-50 text-teal-700 border border-teal-200'
+                                : 'bg-sky-600 text-white hover:bg-sky-700 shadow-2xs'
+                            }`}
+                          >
+                            {allInDeck ? (
+                              <>
+                                <Check className="w-3.5 h-3.5" /> 本組已全收錄
+                              </>
+                            ) : (
+                              <>
+                                <BookmarkPlus className="w-3.5 h-3.5" /> 一鍵收錄本組
+                              </>
+                            )}
+                          </button>
+                        </div>
+
+                        {group.tip_zh && (
+                          <div className="p-3 rounded-2xl bg-amber-50/75 border border-amber-200/70 text-xs text-amber-900 leading-relaxed">
+                            {group.tip_zh}
+                          </div>
+                        )}
+                      </div>
+
+                      <div className="p-5 space-y-3">
+                        {group.items.map((item) => {
+                          const isCollected = Boolean(deck[item.word.trim().toLowerCase()]);
+                          return (
+                            <div
+                              key={item.word}
+                              onMouseEnter={() => prefetchWord(item.word)}
+                              className="p-4 rounded-2xl bg-[#F7FAFC] border border-sky-100 space-y-2"
+                            >
+                              <div className="flex flex-wrap items-center justify-between gap-2">
+                                <div className="flex items-center gap-2 flex-wrap">
+                                  <button
+                                    type="button"
+                                    onClick={() => executeLookup(item.word)}
+                                    className="font-extrabold text-base text-slate-900 hover:text-sky-700 inline-flex items-center gap-0.5"
+                                  >
+                                    {item.word} <ArrowUpRight className="w-3.5 h-3.5 opacity-60" />
+                                  </button>
+                                  <span className="px-1.5 py-0.5 text-[11px] font-bold bg-sky-600 text-white rounded">
+                                    {item.pos}
+                                  </span>
+                                  <span className="font-semibold text-sm text-slate-800">
+                                    {item.meaning_zh}
+                                  </span>
+                                </div>
+
+                                <div className="flex items-center gap-1.5">
+                                  <button
+                                    type="button"
+                                    onClick={() => speak(item.word)}
+                                    className="p-1.5 text-slate-400 hover:text-sky-600 rounded-lg hover:bg-white"
+                                  >
+                                    <Volume2 className="w-4 h-4" />
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => handleSaveConfusableItems([item])}
+                                    className={`px-2.5 py-1 rounded-lg text-xs font-medium inline-flex items-center gap-1 transition ${
+                                      isCollected
+                                        ? 'bg-teal-100/80 text-teal-800'
+                                        : 'bg-white border border-sky-200 text-sky-700 hover:bg-sky-50'
+                                    }`}
+                                  >
+                                    {isCollected ? (
+                                      <>
+                                        <Check className="w-3 h-3" /> 已收
+                                      </>
+                                    ) : (
+                                      <>
+                                        <Plus className="w-3 h-3" /> 收錄
+                                      </>
+                                    )}
+                                  </button>
+                                </div>
+                              </div>
+
+                              {item.collocation && (
+                                <p className="text-xs text-sky-800 bg-sky-100/60 px-2.5 py-1 rounded-lg inline-block font-medium">
+                                  常考搭配：{item.collocation}
+                                </p>
+                              )}
+
+                              <div className="text-xs sm:text-sm text-slate-700 pt-0.5 space-y-0.5">
+                                <p className="flex items-start justify-between gap-2">
+                                  <span>{item.example_en}</span>
+                                  <button
+                                    type="button"
+                                    onClick={() => speak(item.example_en)}
+                                    className="text-slate-400 hover:text-sky-600 shrink-0 mt-0.5"
+                                  >
+                                    <Volume2 className="w-3.5 h-3.5" />
+                                  </button>
+                                </p>
+                                <p className="text-xs text-slate-500">{item.example_zh}</p>
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </article>
+                  );
+                })}
+              </div>
+            )}
+
+            {confusableSubTab === 'quiz' && (
+              <div className="bg-white rounded-3xl border border-sky-100 shadow-[0_8px_30px_rgba(14,116,144,0.05)] p-5 sm:p-6 space-y-5">
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-bold text-sky-700">
+                    學測仿真辨析測驗（共 {drillQuestions.length} 題）
+                  </span>
+                  {!drillSubmitted && (
+                    <span className="text-xs text-slate-400">
+                      已作答 {Object.keys(drillAnswers).length} / {drillQuestions.length}
+                    </span>
+                  )}
+                </div>
+
+                <div className="space-y-4">
+                  {drillQuestions.map((q, qIdx) => {
+                    const chosen = drillAnswers[qIdx];
+                    const isRight =
+                      drillSubmitted && chosen?.toLowerCase() === q.answer.toLowerCase();
+
+                    return (
+                      <div key={qIdx} className="p-4 rounded-2xl bg-[#F7FAFC] border border-sky-100 space-y-3">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-xs font-bold text-sky-700">第 {qIdx + 1} 題</span>
+                          {drillSubmitted && (
+                            <span
+                              className={`text-xs font-bold px-2 py-0.5 rounded-full ${
+                                isRight ? 'bg-teal-100 text-teal-800' : 'bg-rose-100 text-rose-700'
+                              }`}
+                            >
+                              {isRight ? '答對' : `正解：${q.answer}`}
+                            </span>
+                          )}
+                        </div>
+                        <p className="text-sm sm:text-base font-medium text-slate-800 leading-relaxed">
+                          {q.sentence}
+                        </p>
+                        <div className="grid grid-cols-2 gap-2">
+                          {q.options.map((opt, oIdx) => {
+                            const letter = ['A', 'B', 'C', 'D'][oIdx] || '';
+                            const isSelected = chosen === opt;
+                            const isCorrectOpt = opt.toLowerCase() === q.answer.toLowerCase();
+
+                            let btnClass = 'bg-white border-sky-100 text-slate-700 hover:border-sky-300';
+                            if (!drillSubmitted && isSelected) {
+                              btnClass = 'bg-sky-600 border-sky-600 text-white font-semibold shadow-2xs';
+                            } else if (drillSubmitted) {
+                              if (isCorrectOpt) btnClass = 'bg-teal-50 border-teal-400 text-teal-800 font-bold';
+                              else if (isSelected && !isCorrectOpt)
+                                btnClass = 'bg-rose-50 border-rose-400 text-rose-700 line-through';
+                              else btnClass = 'bg-white/60 border-slate-100 text-slate-400';
+                            }
+
+                            return (
+                              <button
+                                key={oIdx}
+                                type="button"
+                                disabled={drillSubmitted}
+                                onClick={() => setDrillAnswers((prev) => ({ ...prev, [qIdx]: opt }))}
+                                className={`px-3 py-2 rounded-xl border text-xs sm:text-sm text-left transition ${btnClass}`}
+                              >
+                                <span className="opacity-65 mr-1.5">({letter})</span>
+                                {opt}
+                              </button>
+                            );
+                          })}
+                        </div>
+
+                        {drillSubmitted && (
+                          <div className="p-3 rounded-xl bg-white border border-sky-100 text-xs text-slate-600 leading-relaxed space-y-1">
+                            <p className="text-[11px] text-sky-600 font-semibold">考點題組：{q.groupTitle}</p>
+                            <p>
+                              <strong className="text-slate-800">解析：</strong>
+                              {q.explanation_zh}
+                            </p>
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+
+                {!drillSubmitted ? (
+                  <button
+                    type="button"
+                    disabled={Object.keys(drillAnswers).length === 0}
+                    onClick={() => setDrillSubmitted(true)}
+                    className="w-full py-3.5 bg-gradient-to-r from-sky-500 to-blue-600 text-white font-medium rounded-2xl hover:opacity-95 disabled:opacity-40 shadow-sm transition"
+                  >
+                    送出對答案
+                  </button>
+                ) : (
+                  drillScoreSummary && (
+                    <div className="p-4 rounded-2xl bg-sky-50/90 border border-sky-200 flex flex-wrap items-center justify-between gap-3">
+                      <div className="text-sm">
+                        <p className="font-bold text-slate-900">
+                          特訓成績：答對 {drillScoreSummary.correct} / {drillScoreSummary.total} 題
+                        </p>
+                        <p className="text-xs text-slate-500 mt-0.5">
+                          {drillScoreSummary.missedWords.length === 0
+                            ? '觀念非常清晰，全部答對！'
+                            : `建議加強單字：${drillScoreSummary.missedWords.join(', ')}`}
+                        </p>
+                      </div>
+                      <div className="flex gap-2">
+                        {drillScoreSummary.missedWords.length > 0 && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              handleSaveConfusableItems(
+                                drillScoreSummary.missedWords.map((w) => ({
+                                  word: w,
+                                  meaning_zh: '（易混淆辨析錯題）',
+                                }))
+                              )
+                            }
+                            className="px-3.5 py-2 rounded-xl bg-sky-600 text-white text-xs font-medium hover:bg-sky-700 transition"
+                          >
+                            錯題一鍵收進單字本
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => startConfusableDrill()}
+                          className="px-3.5 py-2 rounded-xl bg-white border border-sky-200 text-sky-700 text-xs font-medium hover:bg-sky-50 transition"
+                        >
+                          再練 5 題
+                        </button>
+                      </div>
+                    </div>
+                  )
+                )}
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* ==================== 分頁四：背單字 ==================== */}
+        {tab === 'review' && (
+          <div className="space-y-4">
+            <div className="bg-white p-4 rounded-2xl border border-sky-100 shadow-[0_4px_20px_rgba(14,116,144,0.03)] space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex bg-sky-50 p-1 rounded-xl border border-sky-100">
+                  <button
+                    onClick={() => {
+                      setReviewMode('flip');
+                      resetCardInteractionState();
+                    }}
+                    className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium transition ${
+                      reviewMode === 'flip' ? 'bg-white text-sky-700 shadow-2xs' : 'text-slate-600'
+                    }`}
+                  >
+                    <Layers className="w-3.5 h-3.5" /> 經典翻卡
+                  </button>
+                  <button
+                    onClick={() => {
+                      setReviewMode('spelling');
+                      resetCardInteractionState();
+                    }}
+                    className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium transition ${
+                      reviewMode === 'spelling' ? 'bg-white text-sky-700 shadow-2xs' : 'text-slate-600'
+                    }`}
+                  >
+                    <Keyboard className="w-3.5 h-3.5" /> 拼寫填空
+                  </button>
+                </div>
+
+                <div className="text-xs text-slate-500 font-medium">
+                  已複習 <span className="text-sky-600 font-bold">{sessionReviewed}</span> · 剩餘{' '}
+                  <span className="text-slate-800 font-bold">{dueCards.length}</span> 字
+                </div>
+              </div>
+
+              <div className="w-full h-1.5 bg-sky-100 rounded-full overflow-hidden">
+                <div
+                  className="h-full bg-gradient-to-r from-sky-500 to-blue-600 transition-all duration-300"
+                  style={{
+                    width: `${
+                      sessionReviewed + dueCards.length === 0
+                        ? 100
+                        : Math.round((sessionReviewed / (sessionReviewed + dueCards.length)) * 100)
+                    }%`,
+                  }}
+                />
+              </div>
+            </div>
+
+            {activeReview ? (
+              <div className="bg-white rounded-3xl shadow-[0_8px_30px_rgba(14,116,144,0.05)] border border-sky-100 p-6 sm:p-8 min-h-[410px] flex flex-col justify-between">
+                {reviewMode === 'flip' && (
+                  <div className="text-center my-auto space-y-4">
+                    <div className="flex items-center justify-center gap-3">
+                      <h2 className="text-3xl sm:text-4xl font-extrabold tracking-tight text-slate-900">
+                        {activeReview.entry.word}
+                      </h2>
+                      <button
+                        onClick={() => speak(activeReview.entry.word)}
+                        className="p-2.5 rounded-full bg-sky-50 text-sky-600 hover:bg-sky-100 transition"
+                        title="發音 (快捷鍵 S)"
+                      >
+                        <Volume2 className="w-5 h-5" />
+                      </button>
+                    </div>
+                    <p className="text-slate-400 text-sm font-mono">{getPhonetic(activeReview.entry)}</p>
+
+                    {!flipped && maskedExample && (
+                      <div className="pt-2">
+                        {!showHint ? (
+                          <button
+                            onClick={() => setShowHint(true)}
+                            className="inline-flex items-center gap-1.5 text-xs text-slate-500 hover:text-sky-700 bg-sky-50/80 px-3.5 py-1.5 rounded-full transition"
+                          >
+                            <Eye className="w-3.5 h-3.5" /> 顯示語境例句提示
+                          </button>
+                        ) : (
+                          <div className="max-w-md mx-auto text-sm bg-[#F7FAFC] p-3.5 rounded-2xl border border-sky-100 text-slate-700 leading-relaxed">
+                            {maskedExample.masked}
+                          </div>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {reviewMode === 'spelling' && !flipped && (
+                  <div className="my-auto space-y-5">
+                    <div className="text-center space-y-2">
+                      <span className="inline-block px-3 py-1 rounded-full bg-sky-50 text-sky-700 text-xs font-semibold">
+                        請根據中文釋義與例句拼出英文單字
+                      </span>
+                      <div className="space-y-1.5 pt-2">
+                        {activeReview.entry.definitions?.map((d, i) => (
+                          <p key={i} className="text-lg sm:text-xl font-bold text-slate-800">
+                            {d.pos && (
+                              <span className="text-xs font-bold text-sky-700 bg-sky-100/80 px-2 py-0.5 rounded mr-2">
+                                {d.pos}
+                              </span>
+                            )}
+                            {d.meaning_zh}
+                          </p>
+                        ))}
+                      </div>
+                    </div>
+
+                    {maskedExample && (
+                      <div className="p-4 rounded-2xl bg-[#F7FAFC] border border-sky-100 space-y-1.5 text-center">
+                        <p className="text-sm sm:text-base text-slate-800 font-medium leading-relaxed">
+                          {maskedExample.masked}
+                        </p>
+                        <p className="text-xs text-slate-500">{maskedExample.zh}</p>
+                      </div>
+                    )}
+
+                    <div className="flex flex-wrap items-center justify-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => speak(activeReview.entry.word)}
+                        className="inline-flex items-center gap-1.5 text-xs px-3 py-1.5 rounded-full bg-sky-50 text-sky-700 hover:bg-sky-100 transition"
+                      >
+                        <Volume2 className="w-3.5 h-3.5" /> 聽發音提示
+                      </button>
+
+                      {!showLetterClue ? (
+                        <button
+                          type="button"
+                          onClick={() => setShowLetterClue(true)}
+                          className="inline-flex items-center gap-1.5 text-xs px-3 py-1.5 rounded-full bg-slate-100 text-slate-600 hover:text-slate-900 transition"
+                        >
+                          <HelpCircle className="w-3.5 h-3.5" /> 顯示首尾字母提示
+                        </button>
+                      ) : (
+                        <span className="text-xs font-mono px-3 py-1.5 rounded-full bg-amber-50 text-amber-800 border border-amber-200/80">
+                          {letterClueText}
+                        </span>
+                      )}
+                    </div>
+
+                    <form onSubmit={handleCheckSpelling} className="max-w-md mx-auto space-y-3">
+                      <input
+                        ref={spellingInputRef}
+                        type="text"
+                        value={spellingInput}
+                        onChange={(e) => setSpellingInput(e.target.value)}
+                        autoComplete="off"
+                        autoCapitalize="none"
+                        spellCheck={false}
+                        placeholder="在此輸入英文單字後按 Enter..."
+                        className="w-full text-center text-xl font-semibold tracking-wide py-3 px-4 bg-white border-2 border-sky-200 rounded-2xl focus:outline-none focus:border-sky-500 transition"
+                      />
+                      <div className="flex gap-2">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setSpellingResult('wrong');
+                            setFlipped(true);
+                          }}
+                          className="px-4 py-3 rounded-2xl bg-slate-100 text-slate-600 text-sm font-medium hover:bg-slate-200 transition"
+                        >
+                          不會，看答案
+                        </button>
+                        <button
+                          type="submit"
+                          disabled={!spellingInput.trim()}
+                          className="flex-1 py-3 bg-gradient-to-r from-sky-500 to-blue-600 text-white font-medium rounded-2xl hover:opacity-95 disabled:opacity-40 shadow-sm transition"
+                        >
+                          送出檢查
+                        </button>
+                      </div>
+                    </form>
+                  </div>
+                )}
+
+                {flipped && (
+                  <div className="space-y-4">
+                    {reviewMode === 'spelling' && (
+                      <div
+                        className={`p-3.5 rounded-2xl border flex items-center justify-between gap-3 ${
+                          spellingResult === 'correct'
+                            ? 'bg-teal-50 border-teal-200 text-teal-900'
+                            : 'bg-rose-50 border-rose-200 text-rose-900'
+                        }`}
+                      >
+                        <div className="flex items-center gap-2.5">
+                          {spellingResult === 'correct' ? (
+                            <CheckCircle2 className="w-5 h-5 text-teal-600 shrink-0" />
+                          ) : (
+                            <XCircle className="w-5 h-5 text-rose-600 shrink-0" />
+                          )}
+                          <div className="text-sm">
+                            {spellingResult === 'correct' ? (
+                              <p className="font-bold">拼寫正確！你的輸入：{spellingInput}</p>
+                            ) : (
+                              <p>
+                                <span className="font-bold">正確拼法：{activeReview.entry.word}</span>
+                                {spellingInput && (
+                                  <span className="text-xs ml-2 opacity-80">（你的輸入：{spellingInput}）</span>
+                                )}
+                              </p>
+                            )}
+                          </div>
+                        </div>
+                        <button
+                          onClick={() => speak(activeReview.entry.word)}
+                          className="p-2 rounded-full bg-white/80 text-slate-700 hover:text-sky-600 shrink-0"
+                        >
+                          <Volume2 className="w-4 h-4" />
+                        </button>
+                      </div>
+                    )}
+
+                    {reviewMode === 'spelling' && (
+                      <div className="text-center pb-1">
+                        <h2 className="text-3xl font-extrabold text-slate-900">{activeReview.entry.word}</h2>
+                        <p className="text-xs font-mono text-slate-400 mt-0.5">
+                          {getPhonetic(activeReview.entry)}
+                        </p>
+                      </div>
+                    )}
+
+                    <div className="pt-4 border-t border-sky-100 text-left space-y-3.5">
+                      {activeReview.entry.definitions?.map((d, i) => (
+                        <div key={i} className="text-base">
+                          {d.pos && (
+                            <span className="px-2 py-0.5 text-xs font-bold bg-sky-600 text-white rounded mr-2">
+                              {d.pos}
+                            </span>
+                          )}
+                          <span className="font-semibold text-slate-800">{d.meaning_zh}</span>
+                        </div>
+                      ))}
+
+                      {activeReview.entry.collocations && activeReview.entry.collocations.length > 0 && (
+                        <div className="flex flex-wrap gap-1.5">
+                          {activeReview.entry.collocations.slice(0, 4).map((col, idx) => (
+                            <span
+                              key={idx}
+                              className="text-xs px-2.5 py-1 bg-sky-50 text-sky-800 rounded-xl font-medium"
+                            >
+                              {typeof col === 'string' ? col : `${col.phrase}（${col.meaning_zh}）`}
+                            </span>
+                          ))}
+                        </div>
+                      )}
+
+                      {activeReview.entry.synonyms && activeReview.entry.synonyms.length > 0 && (
+                        <div className="flex flex-wrap items-center gap-1.5 text-xs">
+                          <span className="text-teal-700 font-semibold">同義：</span>
+                          {activeReview.entry.synonyms.slice(0, 3).map((s, idx) => (
+                            <span
+                              key={idx}
+                              className="px-2 py-0.5 rounded-lg bg-teal-50 text-teal-800 border border-teal-200/70 font-medium"
+                            >
+                              {s.word}
+                            </span>
+                          ))}
+                        </div>
+                      )}
+
+                      {activeReview.entry.grammar_usage?.[0] && (
+                        <p className="text-xs text-amber-900 bg-amber-50/80 border border-amber-200/70 p-3.5 rounded-2xl leading-relaxed">
+                          <span className="font-bold">文法考點：</span>
+                          {getGrammarSummary(activeReview.entry.grammar_usage[0])}
+                        </p>
+                      )}
+
+                      {getExamples(activeReview.entry)[0] && (
+                        <div className="text-sm text-slate-700 bg-[#F7FAFC] p-3.5 rounded-2xl border border-sky-100 space-y-1">
+                          <p className="flex items-start justify-between gap-2">
+                            <span>{getExamples(activeReview.entry)[0].en}</span>
+                            <button
+                              onClick={() => speak(getExamples(activeReview.entry)[0].en)}
+                              className="text-slate-400 hover:text-sky-600 shrink-0 mt-0.5"
+                            >
+                              <Volume2 className="w-3.5 h-3.5" />
+                            </button>
+                          </p>
+                          <p className="text-slate-500 text-xs">{getExamples(activeReview.entry)[0].zh}</p>
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                )}
+
+                {!flipped && reviewMode === 'flip' && (
+                  <button
+                    onClick={() => setFlipped(true)}
+                    className="w-full py-3.5 bg-gradient-to-r from-sky-500 to-blue-600 text-white font-medium rounded-2xl hover:opacity-95 flex items-center justify-center gap-2 mt-6 shadow-sm transition active:scale-[0.99]"
+                  >
+                    <RotateCw className="w-4 h-4" /> 顯示答案
+                    <span className="hidden sm:inline text-xs text-sky-100 ml-1">(Space)</span>
+                  </button>
+                )}
+
+                {flipped && (
+                  <div className="grid grid-cols-4 gap-2 mt-6">
+                    {[
+                      {
+                        grade: Rating.Again as Grade,
+                        label: '忘記',
+                        keyHint: '1',
+                        highlight: reviewMode === 'spelling' && spellingResult === 'wrong',
+                        style: 'bg-rose-50 text-rose-700 border-rose-200 hover:bg-rose-100',
+                      },
+                      {
+                        grade: Rating.Hard as Grade,
+                        label: '困難',
+                        keyHint: '2',
+                        highlight: false,
+                        style: 'bg-amber-50 text-amber-700 border-amber-200 hover:bg-amber-100',
+                      },
+                      {
+                        grade: Rating.Good as Grade,
+                        label: '良好',
+                        keyHint: '3',
+                        highlight: reviewMode === 'spelling' && spellingResult === 'correct',
+                        style: 'bg-teal-50 text-teal-700 border-teal-200 hover:bg-teal-100',
+                      },
+                      {
+                        grade: Rating.Easy as Grade,
+                        label: '簡單',
+                        keyHint: '4',
+                        highlight: false,
+                        style: 'bg-sky-50 text-sky-700 border-sky-200 hover:bg-sky-100',
+                      },
+                    ].map((btn) => (
+                      <button
+                        key={btn.label}
+                        onClick={() => handleGrade(btn.grade)}
+                        className={`py-2.5 px-1 rounded-2xl border font-medium flex flex-col items-center gap-0.5 transition active:scale-95 ${
+                          btn.style
+                        } ${btn.highlight ? 'ring-2 ring-offset-1 ring-sky-500' : ''}`}
+                      >
+                        <span className="text-sm">
+                          {btn.label}
+                          <span className="hidden sm:inline text-[10px] opacity-60 ml-1">[{btn.keyHint}]</span>
+                        </span>
+                        <span className="text-[11px] opacity-80">{nextIntervals?.[btn.grade]}</span>
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+            ) : (
+              <div className="bg-white rounded-3xl border border-sky-100 shadow-[0_8px_30px_rgba(14,116,144,0.04)] p-12 text-center space-y-3">
+                <div className="w-12 h-12 rounded-2xl bg-teal-50 text-teal-600 flex items-center justify-center mx-auto">
+                  <CheckCircle2 className="w-6 h-6" />
+                </div>
+                <p className="text-lg font-bold text-slate-800">今日到期單字已全部複習完成！</p>
+                <p className="text-sm text-slate-500">
+                  可以前往「7000字」或「易混淆」特訓區收錄更多學測必考字彙。
+                </p>
+                <div className="flex justify-center gap-2.5 pt-2">
+                  <button
+                    onClick={() => setTab('confusable')}
+                    className="px-4 py-2.5 bg-slate-100 text-slate-700 text-sm font-medium rounded-2xl hover:bg-slate-200 transition"
+                  >
+                    易混淆字特訓
+                  </button>
+                  <button
+                    onClick={() => setTab('story')}
+                    className="px-4 py-2.5 bg-sky-600 text-white text-sm font-medium rounded-2xl hover:bg-sky-700 transition"
+                  >
+                    生成 AI 情境短文
+                  </button>
+                </div>
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* ==================== 分頁五：AI 短文 ==================== */}
+        {tab === 'story' && (
+          <div className="space-y-5">
+            <div className="bg-white rounded-3xl border border-sky-100 shadow-[0_8px_30px_rgba(14,116,144,0.05)] p-5 sm:p-6 space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h2 className="text-base sm:text-lg font-bold text-slate-900 flex items-center gap-2">
+                    <Wand2 className="w-5 h-5 text-sky-600" />
+                    AI 錯題情境短文與克漏字
+                  </h2>
+                  <p className="text-xs text-slate-500 mt-0.5">
+                    自動挑選不熟單字，編寫學測級閱讀短文與四選一克漏字實戰題
+                  </p>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    const refreshed = pickWeakWordsFromDeck();
+                    setSelectedStoryWords(refreshed);
+                    triggerToast('已重新抓取最需加強的單字');
+                  }}
+                  className="text-xs px-3 py-1.5 rounded-xl bg-sky-50 text-sky-700 hover:bg-sky-100 font-medium inline-flex items-center gap-1 transition"
+                >
+                  <RefreshCw className="w-3.5 h-3.5" /> 自動抓錯題
+                </button>
+              </div>
+
+              <div className="space-y-2">
+                <div className="flex items-center justify-between text-xs text-slate-500">
+                  <span>目標單字（{selectedStoryWords.length}/8 字）：</span>
+                  <button
+                    type="button"
+                    onClick={() => setShowWordPicker((v) => !v)}
+                    className="text-sky-600 hover:text-sky-800 font-medium inline-flex items-center gap-1"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    {showWordPicker ? '收起單字庫' : '從單字本挑選'}
+                  </button>
+                </div>
+
+                <div className="flex flex-wrap gap-2 min-h-[34px]">
+                  {selectedStoryWords.length === 0 ? (
+                    <span className="text-xs text-slate-400 py-1">
+                      尚未選擇單字，請點擊「從單字本挑選」或先去收錄單字。
+                    </span>
+                  ) : (
+                    selectedStoryWords.map((w) => (
+                      <span
+                        key={w}
+                        className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-sky-50 text-sky-800 border border-sky-200/80 text-xs font-semibold"
+                      >
+                        {w}
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setSelectedStoryWords((prev) => prev.filter((item) => item !== w))
+                          }
+                          className="text-sky-400 hover:text-rose-500"
+                        >
+                          <X className="w-3.5 h-3.5" />
+                        </button>
+                      </span>
+                    ))
+                  )}
+                </div>
+
+                {showWordPicker && (
+                  <div className="p-3.5 rounded-2xl bg-[#F7FAFC] border border-sky-100 space-y-2">
+                    <p className="text-[11px] text-slate-500">點擊單字加入或移除（最多 8 個）：</p>
+                    {totalDeckCount === 0 && history.length === 0 ? (
+                      <p className="text-xs text-slate-400">
+                        目前單字本與查詢紀錄皆為空，請先至「查字典」或「7000字」新增單字。
+                      </p>
+                    ) : (
+                      <div className="flex flex-wrap gap-1.5 max-h-36 overflow-y-auto">
+                        {Array.from(
+                          new Set([...Object.values(deck).map((d) => d.entry.word), ...history])
+                        ).map((wordOption) => {
+                          const isSelected = selectedStoryWords.some(
+                            (s) => s.toLowerCase() === wordOption.toLowerCase()
+                          );
+                          return (
+                            <button
+                              key={wordOption}
+                              type="button"
+                              onClick={() => {
+                                if (isSelected) {
+                                  setSelectedStoryWords((prev) =>
+                                    prev.filter((s) => s.toLowerCase() !== wordOption.toLowerCase())
+                                  );
+                                } else if (selectedStoryWords.length < 8) {
+                                  setSelectedStoryWords((prev) => [...prev, wordOption]);
+                                } else {
+                                  triggerToast('單篇短文最多支援 8 個單字');
+                                }
+                              }}
+                              className={`px-2.5 py-1 rounded-lg text-xs border transition ${
+                                isSelected
+                                  ? 'bg-sky-600 text-white border-sky-600'
+                                  : 'bg-white text-slate-600 border-sky-100 hover:border-sky-300'
+                              }`}
+                            >
+                              {wordOption}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
+
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-1 border-t border-sky-50">
+                <div className="flex items-center gap-1.5 overflow-x-auto pb-1 sm:pb-0">
+                  {STORY_TOPICS.map((t) => (
+                    <button
+                      key={t}
+                      type="button"
+                      onClick={() => setStoryTopic(t)}
+                      className={`px-2.5 py-1 rounded-xl text-xs transition shrink-0 ${
+                        storyTopic === t
+                          ? 'bg-sky-100 text-sky-800 font-semibold'
+                          : 'text-slate-500 hover:bg-slate-100'
+                      }`}
+                    >
+                      {t}
+                    </button>
+                  ))}
+                </div>
+
+                <button
+                  type="button"
+                  onClick={handleGenerateStory}
+                  disabled={storyLoading || selectedStoryWords.length === 0}
+                  className="px-5 py-2.5 bg-gradient-to-r from-sky-500 to-blue-600 text-white text-sm font-medium rounded-2xl hover:opacity-95 disabled:opacity-40 shadow-sm shadow-sky-600/20 inline-flex items-center justify-center gap-1.5 shrink-0 transition"
+                >
+                  <Sparkles className="w-4 h-4" />
+                  {storyLoading ? 'AI 編寫短文中...' : '生成學測短文'}
+                </button>
+              </div>
+            </div>
+
+            {storyError && (
+              <div className="p-4 bg-rose-50 text-rose-700 rounded-2xl border border-rose-200 text-sm">
+                {storyError}
+              </div>
+            )}
+
+            {storyLoading && (
+              <div className="bg-white rounded-3xl border border-sky-100 p-6 sm:p-8 space-y-4 animate-pulse">
+                <div className="h-6 w-2/3 bg-sky-100 rounded-xl" />
+                <div className="space-y-2.5 pt-2">
+                  <div className="h-4 w-full bg-slate-100 rounded" />
+                  <div className="h-4 w-full bg-slate-100 rounded" />
+                  <div className="h-4 w-5/6 bg-slate-100 rounded" />
+                </div>
+              </div>
+            )}
+
+            {!storyLoading && currentStory && (
+              <article className="bg-white rounded-3xl border border-sky-100 shadow-[0_8px_30px_rgba(14,116,144,0.05)] overflow-hidden">
+                <div className="p-6 sm:p-7 bg-gradient-to-b from-sky-50/80 to-white border-b border-sky-100 space-y-4">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex bg-sky-100/80 p-1 rounded-xl">
+                      <button
+                        type="button"
+                        onClick={() => setStoryViewMode('cloze')}
+                        className={`px-3 py-1 rounded-lg text-xs font-medium transition ${
+                          storyViewMode === 'cloze' ? 'bg-white text-sky-700 shadow-2xs' : 'text-slate-600'
+                        }`}
+                      >
+                        克漏字實戰
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setStoryViewMode('read')}
+                        className={`px-3 py-1 rounded-lg text-xs font-medium transition ${
+                          storyViewMode === 'read' ? 'bg-white text-sky-700 shadow-2xs' : 'text-slate-600'
+                        }`}
+                      >
+                        沉浸閱讀
+                      </button>
+                    </div>
+
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => toggleSpeakStory(currentStory.passage_with_markers)}
+                        className={`px-3 py-1.5 rounded-xl text-xs font-medium inline-flex items-center gap-1.5 transition ${
+                          isSpeakingStory
+                            ? 'bg-rose-50 text-rose-700 border border-rose-200'
+                            : 'bg-sky-50 text-sky-700 hover:bg-sky-100'
+                        }`}
+                      >
+                        {isSpeakingStory ? (
+                          <>
+                            <Square className="w-3.5 h-3.5 fill-current" /> 停止朗讀
+                          </>
+                        ) : (
+                          <>
+                            <Volume2 className="w-3.5 h-3.5" /> 朗讀全文
+                          </>
+                        )}
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => setShowStoryTranslation((v) => !v)}
+                        className={`px-3 py-1.5 rounded-xl text-xs font-medium inline-flex items-center gap-1.5 transition ${
+                          showStoryTranslation
+                            ? 'bg-sky-600 text-white'
+                            : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                        }`}
+                      >
+                        <Languages className="w-3.5 h-3.5" /> 中文翻譯
+                      </button>
+                    </div>
+                  </div>
+
+                  <div>
+                    <h3 className="text-xl sm:text-2xl font-bold text-slate-900 leading-snug">
+                      {currentStory.title_en}
+                    </h3>
+                    <p className="text-xs sm:text-sm text-sky-700/80 mt-1">{currentStory.title_zh}</p>
+                  </div>
+                </div>
+
+                <div className="p-6 sm:p-7 space-y-5">
+                  <div className="text-base sm:text-[17px] text-slate-800 leading-[2.05]">
+                    {renderStoryPassage(currentStory)}
+                  </div>
+
+                  {storyViewMode === 'read' && (
+                    <p className="text-xs text-sky-600/80">
+                      提示：點擊文中藍色標記單字，可直接跳轉查看完整學測辭典解析。
+                    </p>
+                  )}
+
+                  {showStoryTranslation && (
+                    <div className="p-4 rounded-2xl bg-[#F7FAFC] border border-sky-100 text-sm text-slate-600 leading-relaxed space-y-1">
+                      <p className="text-xs font-bold text-sky-700">全文翻譯｜</p>
+                      <p>{currentStory.translation_zh}</p>
+                    </div>
+                  )}
+
+                  {storyViewMode === 'cloze' && currentStory.cloze_items?.length > 0 && (
+                    <div className="pt-5 border-t border-sky-100 space-y-4">
+                      <div className="flex items-center justify-between">
+                        <h4 className="text-sm font-bold text-slate-800">
+                          克漏字選項作答（共 {currentStory.cloze_items.length} 題）
+                        </h4>
+                        {!clozeSubmitted && (
+                          <span className="text-xs text-slate-400">
+                            已作答 {Object.keys(userClozeAnswers).length} /{' '}
+                            {currentStory.cloze_items.length}
+                          </span>
+                        )}
+                      </div>
+
+                      <div className="space-y-3">
+                        {currentStory.cloze_items.map((item) => {
+                          const chosen = userClozeAnswers[item.index];
+                          const isFocused = activeBlankIdx === item.index && !clozeSubmitted;
+
+                          return (
+                            <div
+                              key={item.index}
+                              onClick={() => setActiveBlankIdx(item.index)}
+                              className={`p-4 rounded-2xl border transition ${
+                                isFocused ? 'bg-sky-50/50 border-sky-300' : 'bg-[#F7FAFC] border-sky-100'
+                              }`}
+                            >
+                              <div className="flex items-center justify-between mb-2.5">
+                                <span className="text-xs font-bold text-sky-700">
+                                  第 ({item.index}) 格
+                                </span>
+                                {clozeSubmitted && (
+                                  <button
+                                    type="button"
+                                    onMouseEnter={() => prefetchWord(item.base_word || item.answer)}
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      executeLookup(item.base_word || item.answer);
+                                    }}
+                                    className="text-xs text-sky-600 hover:underline inline-flex items-center gap-0.5"
+                                  >
+                                    查看「{item.base_word || item.answer}」詳解
+                                    <ArrowUpRight className="w-3 h-3" />
+                                  </button>
+                                )}
+                              </div>
+
+                              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                                {item.options.map((opt, oIdx) => {
+                                  const letter = ['A', 'B', 'C', 'D'][oIdx] || '';
+                                  const isSelected = chosen === opt;
+                                  const isRightAnswer = opt.toLowerCase() === item.answer.toLowerCase();
+
+                                  let optBtnStyle =
+                                    'bg-white border-sky-100 text-slate-700 hover:border-sky-300';
+                                  if (!clozeSubmitted && isSelected) {
+                                    optBtnStyle = 'bg-sky-600 border-sky-600 text-white font-semibold shadow-2xs';
+                                  } else if (clozeSubmitted) {
+                                    if (isRightAnswer)
+                                      optBtnStyle = 'bg-teal-50 border-teal-400 text-teal-800 font-bold';
+                                    else if (isSelected && !isRightAnswer)
+                                      optBtnStyle = 'bg-rose-50 border-rose-400 text-rose-700 line-through';
+                                    else optBtnStyle = 'bg-white/60 border-slate-100 text-slate-400';
+                                  }
+
+                                  return (
+                                    <button
+                                      key={oIdx}
+                                      type="button"
+                                      disabled={clozeSubmitted}
+                                      onClick={(e) => {
+                                        e.stopPropagation();
+                                        setUserClozeAnswers((prev) => ({
+                                          ...prev,
+                                          [item.index]: opt,
+                                        }));
+                                        if (item.index < currentStory.cloze_items.length) {
+                                          setActiveBlankIdx(item.index + 1);
+                                        }
+                                      }}
+                                      className={`px-3 py-2 rounded-xl border text-xs sm:text-sm text-left transition ${optBtnStyle}`}
+                                    >
+                                      <span className="opacity-65 mr-1.5">({letter})</span>
+                                      {opt}
+                                    </button>
+                                  );
+                                })}
+                              </div>
+
+                              {clozeSubmitted && item.explanation_zh && (
+                                <p className="mt-2.5 text-xs text-slate-600 bg-white p-2.5 rounded-xl border border-sky-100 leading-relaxed">
+                                  <span className="font-bold text-sky-700">解析：</span>
+                                  {item.explanation_zh}
+                                </p>
+                              )}
+                            </div>
+                          );
+                        })}
+                      </div>
+
+                      {!clozeSubmitted ? (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setClozeSubmitted(true);
+                            setShowStoryTranslation(true);
+                          }}
+                          disabled={Object.keys(userClozeAnswers).length === 0}
+                          className="w-full py-3.5 bg-gradient-to-r from-sky-500 to-blue-600 text-white font-medium rounded-2xl hover:opacity-95 disabled:opacity-40 shadow-sm transition"
+                        >
+                          交卷並查看解析
+                        </button>
+                      ) : (
+                        clozeScoreSummary && (
+                          <div className="p-4 rounded-2xl bg-sky-50/90 border border-sky-200 flex flex-wrap items-center justify-between gap-3">
+                            <div className="text-sm">
+                              <p className="font-bold text-slate-900">
+                                測驗完成！答對 {clozeScoreSummary.correctCount} / {clozeScoreSummary.total} 題
+                              </p>
+                              <p className="text-xs text-slate-500 mt-0.5">
+                                {clozeScoreSummary.missedWords.length === 0
+                                  ? '太強了，所有單字都完全掌握！'
+                                  : `答錯單字：${clozeScoreSummary.missedWords.join(', ')}`}
+                              </p>
+                            </div>
+                            <div className="flex gap-2">
+                              {clozeScoreSummary.missedWords.length > 0 && (
+                                <button
+                                  type="button"
+                                  onClick={() => scheduleMissedWordsNow(clozeScoreSummary.missedWords)}
+                                  className="px-3.5 py-2 rounded-xl bg-sky-600 text-white text-xs font-medium hover:bg-sky-700 transition"
+                                >
+                                  錯題排入立即複習
+                                </button>
+                              )}
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setUserClozeAnswers({});
+                                  setClozeSubmitted(false);
+                                  setActiveBlankIdx(1);
+                                }}
+                                className="px-3.5 py-2 rounded-xl bg-white border border-sky-200 text-sky-700 text-xs font-medium hover:bg-sky-50 transition"
+                              >
+                                重新測驗
+                              </button>
+                            </div>
+                          </div>
+                        )
+                      )}
+                    </div>
+                  )}
+                </div>
+              </article>
+            )}
+
+            {savedStories.length > 1 && (
+              <div className="bg-white rounded-2xl border border-sky-100 p-4 space-y-2">
+                <p className="text-xs font-semibold text-slate-500">近期生成的短文紀錄：</p>
+                <div className="flex flex-wrap gap-2">
+                  {savedStories.map((st) => (
+                    <button
+                      key={st.id}
+                      type="button"
+                      onClick={() => {
+                        setCurrentStory(st);
+                        setUserClozeAnswers({});
+                        setClozeSubmitted(false);
+                        setActiveBlankIdx(1);
+                      }}
+                      className={`px-3 py-1.5 rounded-xl text-xs border transition ${
+                        currentStory?.id === st.id
+                          ? 'bg-sky-600 text-white border-sky-600 font-medium'
+                          : 'bg-[#F7FAFC] text-slate-600 border-sky-100 hover:border-sky-300'
+                      }`}
+                    >
+                      {st.title_zh || st.title_en}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* ==================== 分頁六：單字本管理 ==================== */}
+        {tab === 'deck' && (
+          <div className="space-y-4">
+            <div className="bg-white rounded-2xl border border-sky-100 shadow-[0_4px_20px_rgba(14,116,144,0.03)] p-4 flex flex-wrap items-center justify-between gap-3">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <div className="w-9 h-9 rounded-xl bg-sky-50 text-sky-600 flex items-center justify-center shrink-0">
+                  <FileJson className="w-4 h-4" />
+                </div>
+                <div className="min-w-0">
+                  <h2 className="text-xs sm:text-sm font-bold text-slate-800">
+                    單字本備份與跨裝置轉移（.json）
+                  </h2>
+                  <p className="text-[11px] text-slate-500 truncate">
+                    目前本機共 {totalDeckCount} 字 · 匯出後傳到手機即可合併記憶進度
+                  </p>
+                </div>
+              </div>
+
+              <div className="flex items-center gap-2 shrink-0">
+                <input
+                  ref={backupFileInputRef}
+                  type="file"
+                  accept=".json,application/json"
+                  onChange={handleImportFileSelect}
+                  className="hidden"
+                />
+                <button
+                  type="button"
+                  onClick={() => backupFileInputRef.current?.click()}
+                  className="px-3 py-2 rounded-xl bg-sky-50 text-sky-700 border border-sky-200/90 hover:bg-sky-100 text-xs font-medium inline-flex items-center gap-1.5 transition"
+                >
+                  <Upload className="w-3.5 h-3.5" /> 匯入還原
+                </button>
+                <button
+                  type="button"
+                  onClick={handleExportBackup}
+                  className="px-3 py-2 rounded-xl bg-sky-600 text-white hover:bg-sky-700 text-xs font-medium inline-flex items-center gap-1.5 shadow-2xs transition"
+                >
+                  <Download className="w-3.5 h-3.5" /> 匯出備份
+                </button>
+              </div>
+            </div>
+
+            {totalDeckCount > 0 && (
+              <div className="bg-gradient-to-br from-sky-600 to-blue-700 text-white rounded-3xl p-5 shadow-[0_10px_28px_rgba(2,132,199,0.22)] space-y-4">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <div className="w-8 h-8 rounded-xl bg-white/15 flex items-center justify-center">
+                      <Headphones className="w-4 h-4 text-sky-100" />
+                    </div>
+                    <div>
+                      <h2 className="text-sm font-bold tracking-tight">通勤自動語音連播</h2>
+                      <p className="text-[11px] text-sky-100/85">
+                        {isCommutePlaying
+                          ? `正在朗讀第 ${(commuteIndex % Math.max(1, filteredDeckList.length)) + 1} / ${filteredDeckList.length} 字 · ${commuteStageLabel}`
+                          : `循環播放目前篩選清單（共 ${filteredDeckList.length} 字）`}
+                      </p>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setCommuteRate((r) => (r === 0.95 ? 1.15 : r === 1.15 ? 0.8 : 0.95))
+                    }
+                    className="px-2.5 py-1 rounded-xl bg-white/15 hover:bg-white/25 text-xs font-mono transition"
+                  >
+                    {commuteRate === 0.8 ? '0.8x 慢速' : commuteRate === 1.15 ? '1.15x 快速' : '1.0x 標準'}
+                  </button>
+                </div>
+
+                {activeCommuteItem && (
+                  <div className="bg-white/12 backdrop-blur-xs rounded-2xl px-4 py-3 flex items-center justify-between gap-3">
+                    <div className="min-w-0">
+                      <div className="flex items-baseline gap-2">
+                        <span className="text-lg sm:text-xl font-extrabold tracking-tight truncate">
+                          {activeCommuteItem.entry.word}
+                        </span>
+                        <span className="text-xs font-mono text-sky-100/80 shrink-0">
+                          {getPhonetic(activeCommuteItem.entry)}
+                        </span>
+                      </div>
+                      <p className="text-xs text-sky-100 truncate mt-0.5">
+                        {activeCommuteItem.entry.definitions?.[0]?.pos}{' '}
+                        {activeCommuteItem.entry.definitions?.[0]?.meaning_zh}
+                      </p>
+                    </div>
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => stepCommuteWord(-1)}
+                        className="p-2 rounded-xl bg-white/15 hover:bg-white/25 transition"
+                      >
+                        <SkipBack className="w-4 h-4" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={toggleCommutePlay}
+                        className="px-4 py-2 rounded-xl bg-white text-sky-700 font-bold text-xs sm:text-sm hover:bg-sky-50 shadow-xs inline-flex items-center gap-1.5 transition active:scale-95"
+                      >
+                        {isCommutePlaying ? (
+                          <>
+                            <Pause className="w-4 h-4 fill-current" /> 暫停
+                          </>
+                        ) : (
+                          <>
+                            <Play className="w-4 h-4 fill-current" /> 開始連播
+                          </>
+                        )}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => stepCommuteWord(1)}
+                        className="p-2 rounded-xl bg-white/15 hover:bg-white/25 transition"
+                      >
+                        <SkipForward className="w-4 h-4" />
+                      </button>
+                    </div>
+                  </div>
+                )}
+
+                <div className="flex flex-wrap items-center gap-2 text-xs">
+                  <span className="text-sky-100/80">朗讀項目：</span>
+                  <span className="px-2.5 py-1 rounded-lg bg-white/20 font-medium">單字 ＋ 中文</span>
+                  <button
+                    type="button"
+                    onClick={() => setCommuteSpellLetters((v) => !v)}
+                    className={`px-2.5 py-1 rounded-lg transition ${
+                      commuteSpellLetters
+                        ? 'bg-white text-sky-800 font-semibold'
+                        : 'bg-white/10 text-sky-100 hover:bg-white/20'
+                    }`}
+                  >
+                    {commuteSpellLetters ? '✓ 拼讀字母' : '+ 拼讀字母'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setCommuteReadExample((v) => !v)}
+                    className={`px-2.5 py-1 rounded-lg transition ${
+                      commuteReadExample
+                        ? 'bg-white text-sky-800 font-semibold'
+                        : 'bg-white/10 text-sky-100 hover:bg-white/20'
+                    }`}
+                  >
+                    {commuteReadExample ? '✓ 學測例句' : '+ 學測例句'}
+                  </button>
+                </div>
+              </div>
+            )}
+
+            <div className="flex flex-col sm:flex-row gap-2.5 justify-between">
+              <div className="relative flex-1">
+                <Search className="w-4 h-4 text-sky-400 absolute left-3.5 top-3" />
+                <input
+                  type="text"
+                  value={deckSearch}
+                  onChange={(e) => {
+                    setDeckSearch(e.target.value);
+                    setCommuteIndex(0);
+                  }}
+                  placeholder="搜尋已收藏的英文或中文..."
+                  className="w-full pl-10 pr-4 py-2.5 text-sm bg-white border border-sky-200/90 rounded-2xl focus:outline-none focus:ring-2 focus:ring-sky-500/30 focus:border-sky-500"
+                />
+              </div>
+              <div className="flex gap-1.5 overflow-x-auto">
+                {[
+                  { id: 'all', label: '全部' },
+                  { id: 'new', label: '新字彙' },
+                  { id: 'learning', label: '學習中' },
+                  { id: 'review', label: '已熟記' },
+                ].map((f) => (
+                  <button
+                    key={f.id}
+                    onClick={() => {
+                      stopCommutePlayer();
+                      setDeckFilter(f.id as typeof deckFilter);
+                      setCommuteIndex(0);
+                    }}
+                    className={`px-3.5 py-2 rounded-2xl text-xs font-medium border transition shrink-0 ${
+                      deckFilter === f.id
+                        ? 'bg-sky-600 text-white border-sky-600'
+                        : 'bg-white text-slate-600 border-sky-100 hover:bg-sky-50'
+                    }`}
+                  >
+                    {f.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {filteredDeckList.length === 0 ? (
+              <div className="bg-white rounded-3xl border border-sky-100 p-12 text-center text-sm text-slate-500">
+                {totalDeckCount === 0
+                  ? '單字本還是空的，可以到「7000字」或「易混淆」按級別批量收錄單字，或從上方匯入備份檔！'
+                  : '沒有符合篩選條件的單字。'}
+              </div>
+            ) : (
+              <div className="space-y-2.5">
+                {filteredDeckList.map((item, idx) => {
+                  const status = getCardStatusBadge(item.fsrsCard.state);
+                  const isDue = new Date(item.fsrsCard.due).getTime() <= nowTick;
+                  const isCurrentPlayingRow =
+                    isCommutePlaying && commuteIndex % filteredDeckList.length === idx;
+
+                  return (
+                    <div
+                      key={item.entry.word}
+                      className={`p-4 rounded-2xl border transition flex items-center justify-between gap-3 ${
+                        isCurrentPlayingRow
+                          ? 'bg-sky-50/90 border-sky-400 shadow-sm'
+                          : 'bg-white border-sky-100 shadow-[0_2px_10px_rgba(14,116,144,0.03)] hover:border-sky-300'
+                      }`}
+                    >
+                      <div
+                        onClick={() => {
+                          stopCommutePlayer();
+                          const key = item.entry.word.toLowerCase();
+                          if (cacheRef.current[key]) {
+                            setCurrentEntry(cacheRef.current[key]);
+                            setTab('dict');
+                            window.scrollTo({ top: 0, behavior: 'smooth' });
+                          } else if (isLegacyThinEntry(item.entry)) {
+                            void executeLookup(item.entry.word, true);
+                          } else {
+                            setCurrentEntry(item.entry);
+                            setTab('dict');
+                            window.scrollTo({ top: 0, behavior: 'smooth' });
+                          }
+                        }}
+                        className="flex-1 cursor-pointer min-w-0"
+                      >
+                        <div className="flex items-center gap-2 flex-wrap">
+                          {isCurrentPlayingRow && (
+                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-sky-600 text-white text-[10px] font-bold">
+                              <Volume2 className="w-3 h-3 animate-pulse" /> 朗讀中
+                            </span>
+                          )}
+                          <span className="font-bold text-base text-slate-900">{item.entry.word}</span>
+                          <span className="text-xs font-mono text-slate-400">
+                            {getPhonetic(item.entry)}
+                          </span>
+                          <span className={`text-[11px] px-2.5 py-0.5 rounded-full font-medium ${status.className}`}>
+                            {status.label}
+                          </span>
+                        </div>
+                        <p className="text-sm text-slate-600 truncate mt-1">
+                          {item.entry.definitions?.[0]?.pos} {item.entry.definitions?.[0]?.meaning_zh}
+                        </p>
+                      </div>
+
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <span
+                          className={`text-xs hidden sm:inline mr-1 ${
+                            isDue ? 'text-rose-600 font-semibold' : 'text-slate-400'
+                          }`}
+                        >
+                          {isDue ? '現在到期' : `${formatInterval(item.fsrsCard.due, new Date())}後`}
+                        </span>
+                        <button
+                          onClick={() => speak(item.entry.word)}
+                          className="p-2 text-slate-400 hover:text-sky-600 rounded-xl hover:bg-sky-50 transition"
+                        >
+                          <Volume2 className="w-4 h-4" />
+                        </button>
+                        <button
+                          onClick={() => toggleDeckWord(item.entry)}
+                          className="p-2 text-slate-400 hover:text-rose-600 rounded-xl hover:bg-rose-50 transition"
+                        >
+                          <Trash2 className="w-4 h-4" />
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        )}
+      </div>
+
+      {/* JSON 匯入確認彈窗 */}
+      {pendingBackup && (
+        <div
+          onClick={() => setPendingBackup(null)}
+          className="fixed inset-0 bg-slate-900/45 backdrop-blur-xs z-40 flex items-end sm:items-center justify-center p-4"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="bg-white rounded-3xl max-w-md w-full p-6 space-y-4 shadow-xl border border-sky-100"
+          >
+            <div className="flex items-center justify-between">
+              <h3 className="font-bold text-base text-slate-900 flex items-center gap-2">
+                <FileJson className="w-5 h-5 text-sky-600" />
+                確認匯入單字備份檔
+              </h3>
+              <button
+                type="button"
+                onClick={() => setPendingBackup(null)}
+                className="p-1.5 rounded-full text-slate-400 hover:bg-slate-100"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="p-3.5 rounded-2xl bg-[#F7FAFC] border border-sky-100 space-y-1.5 text-xs sm:text-sm">
+              <p className="text-slate-600 truncate">
+                <span className="font-semibold text-slate-800">檔案名稱：</span>
+                {pendingBackup.fileName}
+              </p>
+              {pendingBackup.payload.exportedAt && (
+                <p className="text-slate-600">
+                  <span className="font-semibold text-slate-800">匯出時間：</span>
+                  {new Date(pendingBackup.payload.exportedAt).toLocaleString('zh-TW')}
+                </p>
+              )}
+              <p className="text-slate-600">
+                <span className="font-semibold text-slate-800">內含單字：</span>
+                共 <strong className="text-sky-700">{pendingBackup.totalWords}</strong> 字（其中{' '}
+                <strong className="text-teal-700">{pendingBackup.newWordsCount}</strong> 字為新字）
+              </p>
+            </div>
+            <div className="space-y-2 pt-1">
+              <button
+                type="button"
+                onClick={() => applyBackupRestore('merge')}
+                className="w-full py-3 px-4 bg-gradient-to-r from-sky-500 to-blue-600 text-white text-sm font-medium rounded-2xl hover:opacity-95 shadow-sm transition text-left flex items-center justify-between"
+              >
+                <div>
+                  <p className="font-bold">智慧合併（推薦）</p>
+                  <p className="text-[11px] text-sky-100 mt-0.5">
+                    保留兩邊所有單字，重複單字自動取複習進度較新者
+                  </p>
+                </div>
+                <Check className="w-5 h-5 shrink-0" />
+              </button>
+              <button
+                type="button"
+                onClick={() => applyBackupRestore('overwrite')}
+                className="w-full py-2.5 px-4 bg-slate-100 hover:bg-rose-50 text-slate-700 hover:text-rose-700 text-xs sm:text-sm font-medium rounded-2xl transition text-left"
+              >
+                完全覆蓋本機資料（以備份檔為準，清除目前未備份的新字）
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* PWA 手機安裝教學彈窗 */}
+      {showInstallModal && (
+        <div
+          onClick={() => setShowInstallModal(false)}
+          className="fixed inset-0 bg-slate-900/45 backdrop-blur-xs z-40 flex items-end sm:items-center justify-center p-4"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="bg-white rounded-3xl max-
