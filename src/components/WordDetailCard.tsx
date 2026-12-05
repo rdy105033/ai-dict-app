@@ -255,10 +255,9 @@ export default function WordDetailCard({
 
   return (
     <article className="animate-fade-up bg-white rounded-3xl shadow-[0_14px_44px_-12px_rgba(14,116,144,0.12)] border border-slate-200/80 overflow-hidden">
-      {/* 頂部質感漸層飾條 */}
       <div className="h-1.5 w-full bg-gradient-to-r from-sky-400 via-blue-600 to-indigo-500" />
 
-      {/* ==================== 1. 基本資訊 ==================== */}
+      {/* 1. 基本資訊 */}
       <div className="p-5 sm:p-8 bg-gradient-to-b from-sky-50/80 via-sky-50/25 to-white border-b border-slate-100 space-y-5">
         {entry.corrected_from && (
           <div className="text-xs text-amber-800 bg-amber-50 border border-amber-200/80 px-3.5 py-1.5 rounded-full inline-flex items-center gap-1.5">
@@ -324,7 +323,6 @@ export default function WordDetailCard({
             </div>
           </div>
 
-          {/* 動作按鈕區 */}
           <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
@@ -372,7 +370,6 @@ export default function WordDetailCard({
           </div>
         </div>
 
-        {/* 核心中文釋義 */}
         <div className="space-y-2.5 pt-1">
           {entry.definitions?.map((def, idx) => (
             <div
@@ -399,7 +396,6 @@ export default function WordDetailCard({
           ))}
         </div>
 
-        {/* 詞性變化 & 衍生字族 & 字根記憶 */}
         <div className="space-y-2.5">
           {entry.word_forms && (
             <div className="text-xs sm:text-sm bg-slate-50/90 border border-slate-200/70 text-slate-700 px-4 py-3 rounded-2xl leading-relaxed">
@@ -438,7 +434,6 @@ export default function WordDetailCard({
           )}
         </div>
 
-        {/* 快速章節跳轉錨點列 */}
         <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pt-1">
           {[
             { id: 'sec-collocations', label: '2 搭配詞' },
@@ -458,7 +453,7 @@ export default function WordDetailCard({
         </div>
       </div>
 
-      {/* ==================== 2–5 大區塊 ==================== */}
+      {/* 2–5 大區塊 */}
       <div className="p-5 sm:p-8 space-y-9">
         {!detailsLoading && detailsError && (
           <div className="p-4 rounded-2xl bg-rose-50 border border-rose-200 flex flex-wrap items-center justify-between gap-3">
