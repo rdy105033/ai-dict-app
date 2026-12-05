@@ -124,7 +124,7 @@ interface BeforeInstallPromptEvent extends Event {
   userChoice: Promise<{ outcome: 'accepted' | 'dismissed' }>;
 }
 
-const CACHE_KEY = 'ai_dict_cache_v5';
+const CACHE_KEY = 'ai_dict_cache_v6';
 const DECK_KEY = 'ai_dict_deck_v1';
 const HISTORY_KEY = 'ai_dict_history_v1';
 const STORIES_KEY = 'ai_dict_stories_v1';
