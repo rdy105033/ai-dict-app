@@ -852,16 +852,201 @@ export default function DictionaryApp() {
     });
   };
 
-  const executeLookup = async (rawWord: string, force = false) => {
-    const cleanedInput = rawWord.replace(/\+\s*[A-Za-z/-]+/g, '').trim();
-    const normalized = cleanedInput.toLowerCase();
-    if (!normalized) return;
+const runDetailsStage = useCallback(
+  async (lookupWord: string, baseEntry: WordEntry, lookupId: number, force = false) => {
+    setDetailsLoading(true);
+    setDetailsError('');
+    try {
+      const res = await fetch('/api/lookup', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ word: lookupWord, mode: 'details', force }),
+      });
+      const detailsData = await res.json();
+      if (!res.ok) throw new Error(detailsData.error || '進階資料載入失敗');
 
-    stopCommutePlayer();
-    setTab('dict');
-    setQuery(cleanedInput);
-    setError('');
-    window.scrollTo({ top: 0, behavior: 'smooth' });
+      const merged = mergeQuickAndDetails(baseEntry, detailsData as Partial<WordEntry>);
+      const canonicalKey = merged.word.toLowerCase();
+
+      setCache((prev) => {
+        const next = {
+          ...prev,
+          [lookupWord.toLowerCase()]: merged,
+          [canonicalKey]: merged,
+        };
+        cacheRef.current = next;
+        safeSetStorage(CACHE_KEY, JSON.stringify(next));
+        return next;
+      });
+
+      setDeck((prev) => {
+        const targetKey = prev[canonicalKey]
+          ? canonicalKey
+          : prev[lookupWord.toLowerCase()]
+            ? lookupWord.toLowerCase()
+            : null;
+        if (!targetKey) return prev;
+        const next = { ...prev, [targetKey]: { ...prev[targetKey], entry: merged } };
+        safeSetStorage(DECK_KEY, JSON.stringify(next));
+        return next;
+      });
+
+      if (lookupId === activeLookupIdRef.current) {
+        setCurrentEntry(merged);
+      }
+    } catch (err) {
+      if (lookupId === activeLookupIdRef.current) {
+        setDetailsError(err instanceof Error ? err.message : '進階詳解載入失敗');
+      }
+    } finally {
+      if (lookupId === activeLookupIdRef.current) {
+        setDetailsLoading(false);
+      }
+    }
+  },
+  []
+);
+
+const executeLookup = async (rawWord: string, force = false) => {
+  const cleanedInput = rawWord.replace(/\+\s*[A-Za-z/-]+/g, '').trim();
+  const normalized = cleanedInput.toLowerCase();
+  if (!normalized) return;
+
+  const lookupId = ++activeLookupIdRef.current;
+  stopCommutePlayer();
+  setTab('dict');
+  setQuery(cleanedInput);
+  setError('');
+  setDetailsError('');
+  window.scrollTo({ top: 0, behavior: 'smooth' });
+
+  const existingCached = cacheRef.current[normalized];
+  if (!force && existingCached) {
+    setCurrentEntry(existingCached);
+    updateHistory(existingCached.word.toLowerCase());
+    if (isLegacyThinEntry(existingCached)) {
+      void runDetailsStage(existingCached.word, existingCached, lookupId, false);
+    } else {
+      setDetailsLoading(false);
+    }
+    return;
+  }
+
+  // 若滑鼠預載已經在抓取完整資料，直接等待它完成
+  const existingInflight = !force ? inflightLookupRef.current.get(normalized) : undefined;
+  if (existingInflight) {
+    setLoading(true);
+    setDetailsLoading(false);
+    try {
+      const data = await existingInflight;
+      if (lookupId === activeLookupIdRef.current) {
+        setCurrentEntry(data);
+        updateHistory(data.word.toLowerCase());
+      }
+    } catch (err) {
+      if (lookupId === activeLookupIdRef.current) {
+        setError(err instanceof Error ? err.message : '查詢失敗');
+      }
+    } finally {
+      if (lookupId === activeLookupIdRef.current) setLoading(false);
+    }
+    return;
+  }
+
+  // 雙軌並行：同時發射 quick 與 details！
+  setLoading(true);
+  setDetailsLoading(true);
+
+  const quickPromise = fetch('/api/lookup', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ word: normalized, mode: 'quick', force }),
+  }).then(async (res) => {
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || '查詢失敗');
+    return data as WordEntry & { _isFull?: boolean };
+  });
+
+  const detailsPromise = fetch('/api/lookup', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ word: normalized, mode: 'details', force }),
+  }).then(async (res) => {
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || '進階資料載入失敗');
+    return data as Partial<WordEntry>;
+  });
+
+  let quickEntry: (WordEntry & { _isFull?: boolean }) | null = null;
+
+  try {
+    quickEntry = await quickPromise;
+    if (lookupId === activeLookupIdRef.current) {
+      setCurrentEntry(quickEntry);
+      setLoading(false);
+      updateHistory(quickEntry.word.toLowerCase());
+    }
+
+    if (quickEntry._isFull) {
+      const canonicalKey = quickEntry.word.toLowerCase();
+      setCache((prev) => {
+        const next = { ...prev, [normalized]: quickEntry!, [canonicalKey]: quickEntry! };
+        cacheRef.current = next;
+        safeSetStorage(CACHE_KEY, JSON.stringify(next));
+        return next;
+      });
+      if (lookupId === activeLookupIdRef.current) {
+        setDetailsLoading(false);
+      }
+      return;
+    }
+  } catch (err) {
+    if (lookupId === activeLookupIdRef.current) {
+      setLoading(false);
+      setDetailsLoading(false);
+      setError(err instanceof Error ? err.message : '查詢失敗');
+    }
+    return;
+  }
+
+  try {
+    const detailsData = await detailsPromise;
+    const merged = mergeQuickAndDetails(quickEntry, detailsData);
+    const canonicalKey = merged.word.toLowerCase();
+
+    setCache((prev) => {
+      const next = { ...prev, [normalized]: merged, [canonicalKey]: merged };
+      cacheRef.current = next;
+      safeSetStorage(CACHE_KEY, JSON.stringify(next));
+      return next;
+    });
+
+    setDeck((prev) => {
+      const targetKey = prev[canonicalKey]
+        ? canonicalKey
+        : prev[normalized]
+          ? normalized
+          : null;
+      if (!targetKey) return prev;
+      const next = { ...prev, [targetKey]: { ...prev[targetKey], entry: merged } };
+      safeSetStorage(DECK_KEY, JSON.stringify(next));
+      return next;
+    });
+
+    if (lookupId === activeLookupIdRef.current) {
+      setCurrentEntry(merged);
+      if (force) triggerToast(`已重新生成「${merged.word}」的完整詳解`);
+    }
+  } catch (err) {
+    if (lookupId === activeLookupIdRef.current) {
+      setDetailsError(err instanceof Error ? err.message : '進階資料載入失敗');
+    }
+  } finally {
+    if (lookupId === activeLookupIdRef.current) {
+      setDetailsLoading(false);
+    }
+  }
+};
 
     const existingCached = cacheRef.current[normalized];
     if (!force && existingCached) {
