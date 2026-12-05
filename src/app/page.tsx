@@ -21,6 +21,14 @@ import WordDetailCard, {
   getGrammarSummary,
   isLegacyThinEntry,
 } from '@/components/WordDetailCard';
+import WordDetailCard, {
+  type WordEntry,
+  type ExampleSentence,
+  getPhonetic,
+  getExamples,
+  getGrammarSummary,
+  isLegacyThinEntry,
+} from '@/components/WordDetailCard';
 import {
   Search,
   Volume2,
