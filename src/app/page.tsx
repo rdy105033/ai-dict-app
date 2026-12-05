@@ -2543,18 +2543,20 @@ const handleExpandEntry = useCallback(
   />
 )}
 
-            {!loading && !currentEntry && !error && !ocrResult && !ocrLoading && (
-              <div className="space-y-4">
+           {!loading && !currentEntry && !error && !ocrResult && !ocrLoading && (
+              <div className="space-y-4 animate-fade-up">
                 {deckStats.total > 0 && (
                   <div className="grid grid-cols-3 gap-2.5">
                     <button
                       type="button"
                       onClick={() => setTab('deck')}
-                      className="bg-white rounded-2xl border border-sky-100 p-3.5 text-left hover:border-sky-300 transition shadow-2xs"
+                      className="bg-white rounded-2xl border border-slate-200/80 p-3.5 text-left hover:border-sky-300 hover:shadow-sm transition relative overflow-hidden group"
                     >
-                      <p className="text-[11px] text-slate-400 font-medium">單字本收錄</p>
-                      <p className="text-xl font-extrabold text-slate-900 mt-0.5">
-                        {deckStats.total} <span className="text-xs font-normal text-slate-400">字</span>
+                      <div className="h-1 inset-x-0 top-0 absolute bg-gradient-to-r from-sky-400 to-blue-500" />
+                      <p className="text-[11px] text-slate-400 font-semibold mt-0.5">單字本收錄</p>
+                      <p className="text-xl font-extrabold text-slate-900 mt-1 tabular-nums">
+                        {deckStats.total}{' '}
+                        <span className="text-xs font-medium text-slate-400">字</span>
                       </p>
                     </button>
 
@@ -2564,61 +2566,70 @@ const handleExpandEntry = useCallback(
                         setTab('review');
                         resetCardInteractionState();
                       }}
-                      className="bg-white rounded-2xl border border-sky-100 p-3.5 text-left hover:border-sky-300 transition shadow-2xs"
+                      className="bg-white rounded-2xl border border-slate-200/80 p-3.5 text-left hover:border-rose-300 hover:shadow-sm transition relative overflow-hidden group"
                     >
-                      <p className="text-[11px] text-slate-400 font-medium">今日待複習</p>
+                      <div
+                        className={`h-1 inset-x-0 top-0 absolute bg-gradient-to-r ${
+                          deckStats.due > 0
+                            ? 'from-rose-400 to-orange-500'
+                            : 'from-teal-400 to-emerald-500'
+                        }`}
+                      />
+                      <p className="text-[11px] text-slate-400 font-semibold mt-0.5">今日待複習</p>
                       <p
-                        className={`text-xl font-extrabold mt-0.5 ${
+                        className={`text-xl font-extrabold mt-1 tabular-nums ${
                           deckStats.due > 0 ? 'text-rose-600' : 'text-teal-600'
                         }`}
                       >
-                        {deckStats.due} <span className="text-xs font-normal text-slate-400">字</span>
+                        {deckStats.due}{' '}
+                        <span className="text-xs font-medium text-slate-400">字</span>
                       </p>
                     </button>
 
                     <button
                       type="button"
                       onClick={() => setTab('deck')}
-                      className="bg-white rounded-2xl border border-sky-100 p-3.5 text-left hover:border-sky-300 transition shadow-2xs"
+                      className="bg-white rounded-2xl border border-slate-200/80 p-3.5 text-left hover:border-indigo-300 hover:shadow-sm transition relative overflow-hidden group"
                     >
-                      <p className="text-[11px] text-slate-400 font-medium">已熟記字彙</p>
-                      <p className="text-xl font-extrabold text-sky-700 mt-0.5">
+                      <div className="h-1 inset-x-0 top-0 absolute bg-gradient-to-r from-indigo-400 to-violet-500" />
+                      <p className="text-[11px] text-slate-400 font-semibold mt-0.5">已熟記字彙</p>
+                      <p className="text-xl font-extrabold text-indigo-700 mt-1 tabular-nums">
                         {deckStats.mastered}{' '}
-                        <span className="text-xs font-normal text-slate-400">字</span>
+                        <span className="text-xs font-medium text-slate-400">字</span>
                       </p>
                     </button>
                   </div>
                 )}
 
-                <div className="bg-white rounded-3xl border border-sky-100 shadow-[0_8px_30px_rgba(14,116,144,0.04)] p-10 text-center space-y-4">
-                  <div className="w-12 h-12 rounded-2xl bg-gradient-to-br from-sky-50 to-blue-100 text-sky-600 flex items-center justify-center mx-auto">
-                    <Sparkles className="w-6 h-6" />
+                <div className="bg-white rounded-3xl border border-slate-200/80 shadow-[0_12px_40px_-14px_rgba(14,116,144,0.1)] p-8 sm:p-10 text-center space-y-5 relative overflow-hidden">
+                  <div className="w-14 h-14 rounded-2xl bg-gradient-to-br from-sky-500 to-blue-600 text-white flex items-center justify-center mx-auto shadow-md shadow-sky-500/20">
+                    <Sparkles className="w-7 h-7" />
                   </div>
-                  <div className="space-y-1">
-                    <p className="text-slate-800 font-semibold text-base">
+                  <div className="space-y-1.5">
+                    <p className="text-slate-900 font-extrabold text-lg tracking-tight">
                       輸入單字查詢，或拍下考卷批量抓字
                     </p>
-                    <p className="text-xs text-slate-400">
-                      涵蓋音節切分、字根字族、6–8 組搭配詞、5–6 個同意字、4–5 個反義字、5–7 條文法與隨堂驗收
+                    <p className="text-xs sm:text-sm text-slate-500 max-w-md mx-auto leading-relaxed">
+                      雙軌極速載入：1.5 秒秒顯音標字族，並自動補齊介系詞對照、片語拆合規則、Level 3–6 同反義字與學測測驗
                     </p>
                   </div>
                   <div className="flex flex-wrap justify-center gap-2 pt-1">
-                    {['addicted', 'adapt', 'alleviate', 'take for granted'].map((sample) => (
-                      <button
-                        key={sample}
-                        onMouseEnter={() => prefetchWord(sample)}
-                        onClick={() => executeLookup(sample)}
-                        className="px-3.5 py-1.5 rounded-full bg-sky-50 hover:bg-sky-100 text-sky-700 text-xs font-medium transition"
-                      >
-                        {sample}
-                      </button>
-                    ))}
+                    {['agree', 'adapt', 'alleviate', 'turn down', 'put off', 'take for granted'].map(
+                      (sample) => (
+                        <button
+                          key={sample}
+                          onMouseEnter={() => prefetchWord(sample)}
+                          onClick={() => executeLookup(sample)}
+                          className="px-3.5 py-1.5 rounded-full bg-sky-50 hover:bg-sky-100 border border-sky-200/70 text-sky-700 text-xs font-semibold transition active:scale-95"
+                        >
+                          {sample}
+                        </button>
+                      )
+                    )}
                   </div>
                 </div>
               </div>
             )}
-          </>
-        )}
 
         {/* ==================== 分頁二：7000 單字 ==================== */}
         {tab === 'vocab7000' && (
