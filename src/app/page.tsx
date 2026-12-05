@@ -321,18 +321,15 @@ export default function DictionaryApp() {
   const [cache, setCache] = useState<Record<string, WordEntry>>({});
   const [history, setHistory] = useState<string[]>([]);
   const [deck, setDeck] = useState<Record<string, FlashcardItem>>({});
-  const [nowTick, setNowTick] = useState(() => Date.now());
+  const [nowTick, setNowTick] = useState(0);
 
   const cacheRef = useRef<Record<string, WordEntry>>({});
   const inflightLookupRef = useRef<Map<string, Promise<WordEntry>>>(new Map());
   const prefetchedSetRef = useRef<Set<string>>(new Set());
   const activeLookupIdRef = useRef(0);
-
+  
   useEffect(() => {
-    cacheRef.current = cache;
-  }, [cache]);
-
-  useEffect(() => {
+    setNowTick(Date.now());
     const timer = setInterval(() => setNowTick(Date.now()), 15000);
     return () => clearInterval(timer);
   }, []);
