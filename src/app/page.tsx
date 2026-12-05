@@ -2271,17 +2271,19 @@ const handleExpandEntry = useCallback(
               </div>
             )}
 
-            {!loading && currentEntry && (
-              <WordDetailCard
-                key={currentEntry.word}
-                entry={currentEntry}
-                isInDeck={Boolean(deck[currentEntry.word.toLowerCase()])}
-                onToggleDeck={toggleDeckWord}
-                onLookup={executeLookup}
-                onPrefetch={prefetchWord}
-                onSpeak={speak}
-              />
-            )}
+          {!loading && currentEntry && (
+  <WordDetailCard
+    key={currentEntry.word}
+    entry={currentEntry}
+    isInDeck={Boolean(deck[currentEntry.word.toLowerCase()])}
+    expanding={expandingEntry}
+    onToggleDeck={toggleDeckWord}
+    onLookup={executeLookup}
+    onExpandMore={handleExpandEntry}
+    onPrefetch={prefetchWord}
+    onSpeak={speak}
+  />
+)}
 
             {!loading && !currentEntry && !error && !ocrResult && !ocrLoading && (
               <div className="space-y-4">
