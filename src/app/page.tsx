@@ -2497,14 +2497,19 @@ const handleExpandEntry = useCallback(
               </div>
             )}
 
-          {!loading && currentEntry && (
+        {!loading && currentEntry && (
   <WordDetailCard
     key={currentEntry.word}
     entry={currentEntry}
     isInDeck={Boolean(deck[currentEntry.word.toLowerCase()])}
+    detailsLoading={detailsLoading}
+    detailsError={detailsError}
     expanding={expandingEntry}
     onToggleDeck={toggleDeckWord}
     onLookup={executeLookup}
+    onRetryDetails={(entry) =>
+      void runDetailsStage(entry.word, entry, activeLookupIdRef.current, true)
+    }
     onExpandMore={handleExpandEntry}
     onPrefetch={prefetchWord}
     onSpeak={speak}
