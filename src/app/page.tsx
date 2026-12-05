@@ -1,4 +1,3 @@
-
 'use client';
 
 import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
@@ -124,6 +123,14 @@ interface BackupPayload {
 interface BeforeInstallPromptEvent extends Event {
   prompt: () => Promise<void>;
   userChoice: Promise<{ outcome: 'accepted' | 'dismissed' }>;
+}
+
+interface NavItem {
+  id: 'dict' | 'vocab7000' | 'confusable' | 'review' | 'story' | 'deck';
+  label: string;
+  icon: React.ComponentType<{ className?: string }>;
+  badge?: number;
+  count?: number;
 }
 
 const CACHE_KEY = 'ai_dict_cache_v6';
@@ -327,7 +334,11 @@ export default function DictionaryApp() {
   const inflightLookupRef = useRef<Map<string, Promise<WordEntry>>>(new Map());
   const prefetchedSetRef = useRef<Set<string>>(new Set());
   const activeLookupIdRef = useRef(0);
-  
+
+  useEffect(() => {
+    cacheRef.current = cache;
+  }, [cache]);
+
   useEffect(() => {
     setNowTick(Date.now());
     const timer = setInterval(() => setNowTick(Date.now()), 15000);
@@ -505,7 +516,6 @@ export default function DictionaryApp() {
     };
   }, [stopCommutePlayer]);
 
-  // 單次完整查詢（用於預載與批量背景補齊）
   const fetchWordEntry = useCallback(
     async (rawWord: string, force = false): Promise<WordEntry> => {
       const cleaned = rawWord.replace(/\+\s*[A-Za-z/-]+/g, '').trim();
@@ -829,7 +839,6 @@ export default function DictionaryApp() {
     });
   };
 
-  // 第二軌單獨重試／補齊函式
   const runDetailsStage = useCallback(
     async (lookupWord: string, baseEntry: WordEntry, lookupId: number, force = false) => {
       setDetailsLoading(true);
@@ -885,7 +894,6 @@ export default function DictionaryApp() {
     []
   );
 
-  // 雙軌並行分段極速查詢
   const executeLookup = async (rawWord: string, force = false) => {
     const cleanedInput = rawWord.replace(/\+\s*[A-Za-z/-]+/g, '').trim();
     const normalized = cleanedInput.toLowerCase();
@@ -966,8 +974,9 @@ export default function DictionaryApp() {
 
       if (quickEntry._isFull) {
         const canonicalKey = quickEntry.word.toLowerCase();
+        const fullEntry = quickEntry;
         setCache((prev) => {
-          const next = { ...prev, [normalized]: quickEntry!, [canonicalKey]: quickEntry! };
+          const next = { ...prev, [normalized]: fullEntry, [canonicalKey]: fullEntry };
           cacheRef.current = next;
           safeSetStorage(CACHE_KEY, JSON.stringify(next));
           return next;
@@ -1026,7 +1035,6 @@ export default function DictionaryApp() {
     void executeLookup(query);
   };
 
-  // 一鍵二次擴充更多搭配詞・同反義詞・介系詞與文法
   const handleExpandEntry = useCallback(
     async (entry: WordEntry) => {
       setExpandingEntry(true);
@@ -1046,7 +1054,7 @@ export default function DictionaryApp() {
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ word: entry.word, mode: 'expand', existing }),
         });
-        const extra = await res.json();
+        const extra = (await res.json()) as Partial<WordEntry> & { error?: string };
         if (!res.ok) throw new Error(extra.error || '擴充失敗');
 
         const dedupeByKey = <T,>(base: T[], incoming: T[], getKey: (item: T) => string) => {
@@ -1151,7 +1159,6 @@ export default function DictionaryApp() {
     [fetchWordEntry]
   );
 
-  // ==================== 7000 單字 ====================
   const all7000Words = useMemo(() => {
     const map = new Map<string, GsatWordItem>();
     [...extra7000Words, ...INITIAL_GSAT_7000_WORDS].forEach((item) => {
@@ -1303,7 +1310,6 @@ export default function DictionaryApp() {
     }
   };
 
-  // ==================== 易混淆字與動詞片語 ====================
   const allConfusableGroups = useMemo(() => {
     if (confusableShuffleSeed === 0) {
       return [...extraConfusables, ...INITIAL_CONFUSABLE_GROUPS];
@@ -1477,7 +1483,6 @@ export default function DictionaryApp() {
     };
   }, [drillSubmitted, drillQuestions, drillAnswers]);
 
-  // ==================== 拍照 OCR ====================
   const handleOcrFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     e.target.value = '';
@@ -1585,7 +1590,6 @@ export default function DictionaryApp() {
     }
   };
 
-  // ==================== AI 短文與克漏字 ====================
   const pickWeakWordsFromDeck = useCallback(() => {
     const items = Object.values(deck);
     if (items.length === 0) return history.slice(0, 6);
@@ -1703,8 +1707,8 @@ export default function DictionaryApp() {
     }
   };
 
-  // ==================== FSRS 背單字 ====================
   const dueCards = useMemo(() => {
+    if (nowTick === 0) return [];
     return Object.values(deck)
       .filter((item) => new Date(item.fsrsCard.due).getTime() <= nowTick)
       .sort((a, b) => new Date(a.fsrsCard.due).getTime() - new Date(b.fsrsCard.due).getTime());
@@ -1837,7 +1841,6 @@ export default function DictionaryApp() {
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [tab, activeReview, reviewMode, flipped, handleGrade, speak]);
 
-  // ==================== 單字本與通勤語音連播 ====================
   const filteredDeckList = useMemo(() => {
     return Object.values(deck)
       .filter((item) => {
@@ -2058,24 +2061,22 @@ export default function DictionaryApp() {
 
   const selectedOcrCount = Object.values(ocrSelectedKeys).filter(Boolean).length;
 
-  const navItems = [
+  const navItems: NavItem[] = [
     { id: 'dict', label: '查字典', icon: BookOpen },
     { id: 'vocab7000', label: '7000字', icon: Award },
     { id: 'confusable', label: '易混淆', icon: Scale },
     { id: 'review', label: '背單字', icon: Brain, badge: dueCards.length },
     { id: 'story', label: 'AI短文', icon: FileText },
     { id: 'deck', label: '單字本', icon: Library, count: totalDeckCount },
-  ] as const;
+  ];
 
   return (
     <main className="relative min-h-screen bg-[#F4F7FB] text-slate-800 pb-28 sm:pb-16 selection:bg-sky-200 selection:text-sky-950">
-      {/* 頂部柔和環境光暈 */}
       <div
         aria-hidden="true"
         className="pointer-events-none fixed inset-x-0 top-0 h-72 bg-[radial-gradient(ellipse_at_top,_rgba(56,189,248,0.14),_transparent_70%)] z-0"
       />
 
-      {/* 頂部毛玻璃導覽列 */}
       <header className="bg-white/80 backdrop-blur-xl border-b border-slate-200/75 sticky top-0 z-20 shadow-[0_2px_18px_rgba(15,23,42,0.03)]">
         <div className="max-w-3xl mx-auto px-3 sm:px-4 py-2.5 sm:py-3 flex items-center justify-between gap-2">
           <div
@@ -2117,12 +2118,12 @@ export default function DictionaryApp() {
                   }`}
                 >
                   <Icon className="w-3.5 h-3.5" /> {item.label}
-                  {'badge' in item && item.badge > 0 && (
+                  {(item.badge ?? 0) > 0 && (
                     <span className="px-1.5 py-0.2 text-[10px] font-bold rounded-full bg-rose-500 text-white tabular-nums">
                       {item.badge}
                     </span>
                   )}
-                  {'count' in item && item.count > 0 && (
+                  {(item.count ?? 0) > 0 && (
                     <span className="text-[10px] text-slate-400 font-medium hidden md:inline tabular-nums">
                       ({item.count})
                     </span>
@@ -4221,7 +4222,7 @@ export default function DictionaryApp() {
               <div className="space-y-2.5">
                 {filteredDeckList.map((item, idx) => {
                   const status = getCardStatusBadge(item.fsrsCard.state);
-                  const isDue = new Date(item.fsrsCard.due).getTime() <= nowTick;
+                  const isDue = nowTick > 0 && new Date(item.fsrsCard.due).getTime() <= nowTick;
                   const isCurrentPlayingRow =
                     isCommutePlaying && commuteIndex % filteredDeckList.length === idx;
 
@@ -4262,13 +4263,15 @@ export default function DictionaryApp() {
                       </div>
 
                       <div className="flex items-center gap-1.5 shrink-0">
-                        <span
-                          className={`text-xs hidden sm:inline mr-1 ${
-                            isDue ? 'text-rose-600 font-semibold' : 'text-slate-400'
-                          }`}
-                        >
-                          {isDue ? '現在到期' : `${formatInterval(item.fsrsCard.due, new Date(nowTick))}後`}
-                        </span>
+                        {nowTick > 0 && (
+                          <span
+                            className={`text-xs hidden sm:inline mr-1 ${
+                              isDue ? 'text-rose-600 font-semibold' : 'text-slate-400'
+                            }`}
+                          >
+                            {isDue ? '現在到期' : `${formatInterval(item.fsrsCard.due, new Date(nowTick))}後`}
+                          </span>
+                        )}
                         <button
                           onClick={() => speak(item.entry.word)}
                           className="p-2 text-slate-400 hover:text-sky-600 rounded-xl hover:bg-sky-50 transition"
@@ -4424,9 +4427,9 @@ export default function DictionaryApp() {
               >
                 <div className="relative">
                   <Icon className={`w-4.5 h-4.5 ${active ? 'stroke-[2.3]' : ''}`} />
-                  {'badge' in item && item.badge > 0 && (
+                  {(item.badge ?? 0) > 0 && (
                     <span className="absolute -top-1.5 -right-2.5 px-1 min-w-[16px] h-4 flex items-center justify-center text-[9px] font-bold rounded-full bg-rose-500 text-white tabular-nums">
-                      {item.badge > 99 ? '99+' : item.badge}
+                      {(item.badge ?? 0) > 99 ? '99+' : item.badge}
                     </span>
                   )}
                 </div>
