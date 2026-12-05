@@ -4267,7 +4267,7 @@ export default function DictionaryApp() {
                             isDue ? 'text-rose-600 font-semibold' : 'text-slate-400'
                           }`}
                         >
-                          {isDue ? '現在到期' : `${formatInterval(item.fsrsCard.due, new Date())}後`}
+                          {isDue ? '現在到期' : `${formatInterval(item.fsrsCard.due, new Date(nowTick))}後`}
                         </span>
                         <button
                           onClick={() => speak(item.entry.word)}
