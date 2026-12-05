@@ -33,7 +33,7 @@ export async function POST(request: Request) {
     } = (await request.json()) as {
       word?: string;
       force?: boolean;
-      mode?: 'full' | 'expand';
+      mode?: 'full' | 'quick' | 'details' | 'expand';
       existing?: ExpandExistingPayload;
     };
     const cleanWord = word?.trim();
@@ -42,6 +42,9 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: '請輸入要查詢的英文單字或片語' }, { status: 400 });
     }
 
+    const cacheKey = `v7:${cleanWord.toLowerCase()}`;
+
+    // ==================== 0. 二次擴充模式 ====================
     if (mode === 'expand') {
       const expandPrompt = `使用者正在複習英文單字或片語「${cleanWord}」，希望能針對台灣高中學測獲得「更多額外補充」。
 請避開以下已經顯示過的內容，再多補充新的項目：
@@ -88,54 +91,23 @@ export async function POST(request: Request) {
       return NextResponse.json(expanded);
     }
 
-    const cacheKey = `v7:${cleanWord.toLowerCase()}`;
-    if (!force) {
-      const cached = serverWordCache.get(cacheKey);
-      if (cached) {
-        return NextResponse.json(cached);
+    // ==================== 1. 第一軌：極速核心模式 (1-2秒顯示) ====================
+    if (mode === 'quick') {
+      if (!force) {
+        const cachedFull = serverWordCache.get(cacheKey);
+        if (cachedFull) {
+          return NextResponse.json({ ...cachedFull, _isFull: true });
+        }
       }
-    }
 
-    const prompt = `請針對台灣高中生（準備大學學測 GSAT、分科測驗與大考中心 7000 單字），為英文單字或片語「${cleanWord}」編寫一份「百科級完整學習詳解」。
-務必資料全面、詳盡，切勿精簡省略！
+      const quickPrompt = `請快速為台灣高中生解析英文單字或片語「${cleanWord}」的「核心基本資訊與 2 句精選例句」（追求精準與極速輸出）：
+1. word / lemma / corrected_from（拼寫有誤自動糾正於 word 並於 corrected_from 記原錯字，沒錯填 null）。
+2. syllables（音節切分如 "in‧ev‧i‧ta‧ble"）、phonetic_kk（KK 音標）、ceec_level（如 "Level 4"）、importance（1-5 整數）。
+3. word_forms（完整三態／複數與詞性變化）、word_family（2～4 個衍生字含 word/pos/meaning_zh）、word_roots（字首字根拆解記憶法）。
+4. definitions（2～4 個高中常考詞性與繁體中文釋義，標註 vt./vi./n.[C]/n.[U]，有熟詞僻義請設 is_secondary_meaning: true）。
+5. examples（先提供 2 句最核心的學測級例句與中文翻譯）。
 
-請嚴格遵守以下 5 大架構與數量規範：
-
-1. 基本資訊：
-   - word：正確單字（拼寫有誤自動糾正並於 corrected_from 記錄原錯字；沒錯填 null）。
-   - lemma：單字原型（片語填原片語）。
-   - syllables：音節切分（如 "in‧ev‧i‧ta‧ble"，片語或單音節字可直接填原字）。
-   - phonetic_kk：標準 KK 音標（如 /ɪnˈɛvətəbəl/）。
-   - ceec_level：大考中心分級（如 "Level 3"、"Level 4"、"Level 5"、"Level 6" 或 "核心片語"）。
-   - importance：學測重要度評分（1 到 5 的整數）。
-   - word_forms：完整列出詞性變化（若是動詞必寫三態；若是名詞必寫複數變化與可數/不可數 [C]/[U]；並整理衍生詞性）。
-   - word_family（2～5 個）：列出同家族衍生字（word、pos、meaning_zh）。
-   - word_roots：字首／字根／字尾拆解記憶法（片語則說明核心動詞與介系詞的語意邏輯）。
-   - definitions（2～4 個）：列出高中常考詞性與釋義（標註 vt. / vi. / n.[C] / n.[U]），若有「熟詞僻義」請設 is_secondary_meaning: true。
-
-2. 常見搭配詞與慣用語 (Collocations & Idioms) — 寫作與克漏字重點：
-   - collocations（務必列出 6～8 組）：涵蓋動賓、介系詞、副修、片語或寫作句型（含 category、phrase、meaning_zh、example_en、example_zh）。
-
-3. 同意字、反義字與易混淆字 (Synonyms, Antonyms & Confusables)：
-   - synonyms（務必列出 5～6 個）：涵蓋 Level 2–6 替換字（word、level、pos、meaning_zh、register、nuance、example_en）。
-   - antonyms（務必列出 4～5 個）：涵蓋直接反義與語境對比詞（word、level、meaning_zh、nuance）。
-   - confusables（列出 2～3 個）：形近／音近／義近易混字（word、pos、meaning_zh、difference_zh）。
-
-4. 核心文法、介系詞對照與動詞片語拆合規則 (Grammar, Prepositions & Phrasal Rules)：
-   - grammar_usage（務必列出 5～7 條）：全面解析特殊文法規則（V-ing vs to V、vt./vi.、被動限制、可數性、特殊句型），含 tag、rule、pattern，至少 2～3 條附上 bad_example（❌ 錯句）與 good_example（✅ 正確寫法）。
-   - preposition_matrix（務必列出 2～5 組）：整理這個字（或其核心詞族）「搭配不同介系詞的語意與受詞差異」或「常考介系詞／to V vs to V-ing 對照」（如 agree with / to / on、die of / from、be used to V-ing / used to V、adapt to + N/V-ing）。每組含 pattern、object_type（後接人／計畫／V-ing）、meaning_zh、example_en、example_zh。若完全無介系詞變化才回傳 []。
-   - phrasal_separability：
-     * 若查詢本身是「動詞片語」（如 turn down / put off / look after / put up with / break down），務必判斷並填寫 type（「可拆及物」「不可拆及物」「三字片語（不可拆）」「不及物片語」）、summary_zh、noun_examples（名詞受詞位置示範陣列）、pronoun_good（代名詞正確寫法，如 "turn it down"）、pronoun_bad（代名詞錯誤寫法，如 "turn down it"，若無填 ""）、passive_note（被動用法說明）。
-     * 若查詢是「高頻核心動詞」（如 take / put / turn / make / call / give / look / get / break / bring），也請以衍生常考片語為例（type 填 "延伸片語拆合規則"）說明哪些衍生片語可拆、哪些不可拆，並給 pronoun_good / pronoun_bad 對照。
-     * 若完全不涉及動詞片語（如純名詞、純形容詞），此欄位填 null。
-   - usage_notes（2～3 條）：語氣、主受詞限制與中式英文避坑提醒。
-
-5. 學測級例句與隨堂驗收 (Examples, Exam Focus & Quiz)：
-   - examples（務必列出 3～4 個）：含 tag、en、zh。
-   - exam_focus：1～2 句總結學測出題焦點。
-   - mini_quiz：1 題四選一學測仿題（sentence 含 ______、options 4 項、answer、explanation_zh）。
-
-請嚴格回傳合法 JSON，結構如下：
+嚴格回傳合法 JSON：
 {
   "word": "正確英文單字或片語",
   "lemma": "原型",
@@ -144,32 +116,118 @@ export async function POST(request: Request) {
   "phonetic_kk": "/.../",
   "ceec_level": "Level 4",
   "importance": 5,
-  "word_forms": "...",
-  "word_family": [{ "word": "...", "pos": "n.", "meaning_zh": "..." }],
-  "word_roots": "...",
-  "definitions": [{ "pos": "vt.", "meaning_zh": "...", "usage_tip": "...", "is_secondary_meaning": false }],
+  "word_forms": "三態／複數／衍生詞完整說明",
+  "word_family": [
+    { "word": "...", "pos": "n.", "meaning_zh": "..." }
+  ],
+  "word_roots": "字根記憶法...",
+  "definitions": [
+    { "pos": "vt.", "meaning_zh": "...", "usage_tip": "...", "is_secondary_meaning": false }
+  ],
+  "examples": [
+    { "tag": "生活／核心用法", "en": "...", "zh": "..." },
+    { "tag": "學測閱讀", "en": "...", "zh": "..." }
+  ]
+}`;
+
+      const quickParsed = await callAiForJson<Record<string, unknown>>({
+        temperature: 0.25,
+        maxRetries: 1,
+        timeoutMs: 12000,
+        messages: [
+          {
+            role: 'system',
+            content:
+              '你是台灣高中英語辭典編纂專家，請以最精簡清晰的結構快速輸出單字核心基本資訊與雙例句，只輸出合法 JSON。',
+          },
+          { role: 'user', content: quickPrompt },
+        ],
+      });
+
+      return NextResponse.json(quickParsed);
+    }
+
+    // ==================== 2. 第二軌：背景進階文法／搭配／同反義補充 ====================
+    if (mode === 'details') {
+      if (!force) {
+        const cachedFull = serverWordCache.get(cacheKey);
+        if (cachedFull) {
+          return NextResponse.json(cachedFull);
+        }
+      }
+
+      const detailsPrompt = `請針對台灣高中生（準備大學學測 GSAT 與 7000 單字），為英文單字或片語「${cleanWord}」（若拼寫有誤請針對其正確原型）編寫「進階搭配、同反義詞、文法陷阱與隨堂測驗」：
+
+請嚴格滿足以下豐富數量規範：
+1. collocations（務必列出 6～8 組）：涵蓋動賓、介系詞、副修、片語與寫作句型（含 category、phrase、meaning_zh、example_en、example_zh）。
+2. synonyms（務必列出 5～6 個）：涵蓋 Level 2–6 替換字（word、level、pos、meaning_zh、register、nuance、example_en）。
+3. antonyms（務必列出 4～5 個）：涵蓋直接反義與語境對比詞（word、level、meaning_zh、nuance）。
+4. confusables（列出 2～3 個）：形近／音近／義近易混字（word、pos、meaning_zh、difference_zh），沒有可填 []。
+5. grammar_usage（務必列出 5～7 條）：全面解析 V-ing vs to V、vt./vi.、被動限制、可數性、特殊句型，含 tag、rule、pattern，至少 2～3 條附上 bad_example（❌ 錯句）與 good_example（✅ 正確寫法）。
+6. preposition_matrix（務必列出 2～5 組）：整理這個字（或其詞族）搭配不同介系詞的語意與受詞差異，或 to V vs to V-ing 對照（pattern、object_type、meaning_zh、example_en、example_zh）。
+7. phrasal_separability：
+   - 若為動詞片語，填寫 type（「可拆及物」「不可拆及物」「三字片語（不可拆）」「不及物片語」）、summary_zh、noun_examples、pronoun_good、pronoun_bad、passive_note。
+   - 若為高頻核心動詞（如 take / put / turn / make / call / give / look / get / break / bring），以衍生常考片語為例填 type: "延伸片語拆合規則"。
+   - 若完全無動詞片語關聯，填 null。
+8. usage_notes（2～3 條）：語氣、主受詞限制與中式英文避坑提醒。
+9. examples（額外提供 1～2 句「作文高分句」或「中譯英常考」例句，含 tag、en、zh）。
+10. exam_focus（1～2 句學測出題焦點）與 mini_quiz（1 題四選一學測仿題，含 sentence、options 4 項、answer、explanation_zh）。
+
+嚴格回傳合法 JSON：
+{
   "collocations": [{ "category": "動賓搭配", "phrase": "...", "meaning_zh": "...", "example_en": "...", "example_zh": "..." }],
   "synonyms": [{ "word": "...", "level": "Level 4", "pos": "v.", "meaning_zh": "...", "register": "正式書面", "nuance": "...", "example_en": "..." }],
   "antonyms": [{ "word": "...", "level": "Level 4", "meaning_zh": "...", "nuance": "..." }],
   "confusables": [{ "word": "...", "pos": "v.", "meaning_zh": "...", "difference_zh": "..." }],
   "grammar_usage": [{ "tag": "動詞接法", "rule": "...", "pattern": "...", "bad_example": "...", "good_example": "..." }],
-  "preposition_matrix": [
-    { "pattern": "word + with + sb", "object_type": "後接人", "meaning_zh": "...", "example_en": "...", "example_zh": "..." },
-    { "pattern": "word + to + sth", "object_type": "後接計畫／事物", "meaning_zh": "...", "example_en": "...", "example_zh": "..." }
-  ],
+  "preposition_matrix": [{ "pattern": "...", "object_type": "...", "meaning_zh": "...", "example_en": "...", "example_zh": "..." }],
   "phrasal_separability": {
     "type": "可拆及物",
-    "summary_zh": "名詞受詞可放中間或後面；代名詞（it / them）必須夾在動詞與副詞中間。",
-    "noun_examples": ["turn down the offer ✅", "turn the offer down ✅"],
-    "pronoun_good": "turn it down",
-    "pronoun_bad": "turn down it",
-    "passive_note": "可用於被動語態（be turned down）。"
+    "summary_zh": "...",
+    "noun_examples": ["..."],
+    "pronoun_good": "...",
+    "pronoun_bad": "...",
+    "passive_note": "..."
   },
   "usage_notes": ["..."],
   "examples": [{ "tag": "作文高分句", "en": "...", "zh": "..." }],
   "exam_focus": "...",
   "mini_quiz": { "sentence": "...", "options": ["A", "B", "C", "D"], "answer": "A", "explanation_zh": "..." }
 }`;
+
+      const detailsParsed = await callAiForJson<Record<string, unknown>>({
+        temperature: 0.35,
+        maxRetries: 1,
+        timeoutMs: 26000,
+        messages: [
+          {
+            role: 'system',
+            content:
+              '你是台灣頂尖高中英文名師與雙語辭典主編，請專注編寫極為詳盡的搭配詞、同反義詞辨析、介系詞變化對照、片語拆合規則、文法誤區與學測隨堂測驗，只輸出合法 JSON。',
+          },
+          { role: 'user', content: detailsPrompt },
+        ],
+      });
+
+      return NextResponse.json(detailsParsed);
+    }
+
+    // ==================== 3. 完整單次模式 (供背景批量補齊使用) ====================
+    if (!force) {
+      const cached = serverWordCache.get(cacheKey);
+      if (cached) {
+        return NextResponse.json(cached);
+      }
+    }
+
+    const fullPrompt = `請針對台灣高中生（準備大學學測 GSAT、分科測驗與大考中心 7000 單字），為英文單字或片語「${cleanWord}」編寫一份「百科級完整學習詳解」。
+請嚴格遵守以下 5 大架構與數量規範：
+1. 基本資訊：word、lemma、corrected_from（沒錯填 null）、syllables、phonetic_kk、ceec_level、importance(1-5)、word_forms、word_family(2-5個)、word_roots、definitions(2-4個，有熟詞僻義設 is_secondary_meaning: true)。
+2. collocations（6-8組）：含 category、phrase、meaning_zh、example_en、example_zh。
+3. synonyms（5-6個含 level/pos/meaning_zh/register/nuance/example_en）、antonyms（4-5個含 level/meaning_zh/nuance）、confusables（2-3個）。
+4. grammar_usage（5-7條含 tag/rule/pattern 及至少 2 條 bad_example/good_example）、preposition_matrix（2-5組介系詞變化對照）、phrasal_separability（動詞片語拆合規則，純非動詞形容詞/名詞可填 null）、usage_notes（2-3條）。
+5. examples（3-4句含 tag/en/zh）、exam_focus、mini_quiz（四選一學測仿題）。
+只輸出合法 JSON。`;
 
     const parsed = await callAiForJson<Record<string, unknown>>({
       temperature: 0.35,
@@ -179,9 +237,9 @@ export async function POST(request: Request) {
         {
           role: 'system',
           content:
-            '你是台灣頂尖高中英文名師與雙語學習辭典主編。你編寫的條目必須滿足：6-8組搭配詞、5-6個同意字、4-5個反義字、5-7條文法考點、2-5組介系詞變化對照表、動詞片語拆合規則、3-4句學測例句與1題隨堂測驗，只輸出合法 JSON。',
+            '你是台灣頂尖高中英文名師與雙語學習辭典主編，請輸出完整詳盡的 JSON 辭典條目。',
         },
-        { role: 'user', content: prompt },
+        { role: 'user', content: fullPrompt },
       ],
     });
 
