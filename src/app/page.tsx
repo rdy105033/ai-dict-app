@@ -282,7 +282,7 @@ export default function DictionaryApp() {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [currentEntry, setCurrentEntry] = useState<WordEntry | null>(null);
-
+  const [expandingEntry, setExpandingEntry] = useState(false);
   const [cache, setCache] = useState<Record<string, WordEntry>>({});
   const [history, setHistory] = useState<string[]>([]);
   const [deck, setDeck] = useState<Record<string, FlashcardItem>>({});
