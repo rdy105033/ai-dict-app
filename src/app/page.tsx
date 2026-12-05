@@ -4032,7 +4032,7 @@ export default function DictionaryApp() {
         </div>
       )}
 
-      {/* PWA 手機安裝教學彈窗 */}
+     {/* PWA 手機安裝教學彈窗 */}
       {showInstallModal && (
         <div
           onClick={() => setShowInstallModal(false)}
@@ -4040,4 +4040,49 @@ export default function DictionaryApp() {
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="bg-white rounded-3xl max-
+            className="bg-white rounded-3xl max-w-md w-full p-6 space-y-4 shadow-xl border border-sky-100"
+          >
+            <div className="flex items-center justify-between">
+              <h3 className="font-bold text-base text-slate-900">安裝「學測 AI 辭典」到手機桌面</h3>
+              <button
+                type="button"
+                onClick={() => setShowInstallModal(false)}
+                className="p-1.5 rounded-full text-slate-400 hover:bg-slate-100"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="space-y-3 text-xs sm:text-sm">
+              <div className="p-3.5 rounded-2xl bg-[#F7FAFC] border border-sky-100 space-y-1">
+                <p className="font-bold text-sky-800">iPhone / iPad（Safari 瀏覽器）</p>
+                <p className="text-slate-600 leading-relaxed">
+                  1. 點擊工具列的 <Share className="w-3.5 h-3.5 inline mx-0.5 text-sky-600" />{' '}
+                  <strong>「分享」</strong>，再選擇<strong>「加入主畫面」</strong>。
+                </p>
+              </div>
+              <div className="p-3.5 rounded-2xl bg-[#F7FAFC] border border-sky-100 space-y-1">
+                <p className="font-bold text-sky-800">Android 手機（Chrome 瀏覽器）</p>
+                <p className="text-slate-600 leading-relaxed">
+                  1. 點擊右上角 <strong>「⋮」</strong> 選單，選擇<strong>「安裝應用程式」</strong>。
+                </p>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => setShowInstallModal(false)}
+              className="w-full py-2.5 bg-sky-600 text-white text-sm font-medium rounded-2xl hover:bg-sky-700 transition"
+            >
+              我知道了
+            </button>
+          </div>
+        </div>
+      )}
+
+      {toast && (
+        <div className="fixed bottom-6 left-1/2 -translate-x-1/2 bg-sky-950 text-white text-xs sm:text-sm px-4.5 py-2.5 rounded-full shadow-lg z-30">
+          {toast}
+        </div>
+      )}
+    </main>
+  );
+}
